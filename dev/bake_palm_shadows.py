@@ -152,6 +152,7 @@ for elev, az in SUNS:
     scene.cycles.samples = 64
     bake = scene.render.bake
     bake.use_pass_direct, bake.use_pass_indirect, bake.use_pass_color = True, False, False
+    scene.world.node_tree.nodes['Background'].inputs[1].default_value = 0.0  # sun only
     lit = []
     for hide in (False, True):
         for o in palm_objs:
@@ -164,6 +165,7 @@ for elev, az in SUNS:
     planes.append(np.where(lit[1] > 1e-4, lit[0] / np.maximum(lit[1], 1e-4), 1.0))
     print('BAKED SHADOW', elev, az, float(planes[-1].min()), float(planes[-1].mean()), 'ref mean', float(lit[1].mean()))
 
+scene.world.node_tree.nodes['Background'].inputs[1].default_value = 1.0
 scene.cycles.samples = 256
 bpy.ops.object.bake(type='AO')
 buf = np.empty(RES_U * RES_V * 4, np.float32); img.pixels.foreach_get(buf)
