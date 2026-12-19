@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>mercelo. — Living Ocean World (GPU FFT Preview)</title>
+  <title>mercelo. — Living Ocean &amp; Beach World (GPU FFT)</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%23ec7c26'/></svg>" />
   <link rel="stylesheet" href="./src/styles.css" />
 </head>
 <body>
   <canvas id="ocean-canvas"></canvas>
 
-  <!-- Minimal World-Only Director & Diagnostics HUD (NO subscription UI, NO optical glass yet) -->
+  <!-- Minimal World-Only Director HUD + Collapsible Live Sliders (NO subscription UI yet) -->
   <div id="world-hud">
     <div class="hud-top">
       <div id="status-pill" class="hud-pill">
@@ -21,6 +21,7 @@
       </div>
 
       <div class="hud-actions hud-pill">
+        <button id="btn-sliders" type="button">Sliders</button>
         <button id="btn-sky" type="button">Sun: Golden Hour</button>
         <button id="btn-audio" type="button">Audio: Off</button>
         <button id="btn-rise" type="button">Replay Rise</button>
@@ -28,18 +29,32 @@
       </div>
     </div>
 
+    <!-- Collapsible Live Sliders Drawer ("slide everything": sun, waves, surf, foam, clouds, camera!) -->
+    <aside id="slider-panel" class="slider-panel closed" aria-label="Live World Sliders">
+      <div class="panel-header">
+        <span>WORLD CONTROLS</span>
+        <div class="panel-header-actions">
+          <button id="btn-reset" type="button" class="mini-btn">Reset</button>
+          <button id="btn-close-sliders" type="button" class="mini-btn">✕</button>
+        </div>
+      </div>
+      <div class="panel-hint">Drag ocean to look around · Slide any control live</div>
+      <div id="slider-list" class="slider-list"></div>
+    </aside>
+
     <div class="hud-bottom">
       <div class="hud-dock hud-pill">
         <button type="button" data-shot="auto" class="active">Auto</button>
         <button type="button" data-shot="horizon">Sunset</button>
+        <button type="button" data-shot="beach">Aerial Beach</button>
         <button type="button" data-shot="wave">Golden Wave</button>
         <button type="button" data-shot="flowers">Flowers</button>
         <button type="button" data-shot="sailboat">Sailboat</button>
         <button type="button" data-shot="underwater">Underwater</button>
         <span class="dock-sep"></span>
-        <button type="button" data-quality="cinematic">512² Cinematic</button>
-        <button type="button" data-quality="balanced">256² Balanced</button>
-        <button type="button" data-quality="lightweight">128² Light</button>
+        <button type="button" data-quality="cinematic">512²</button>
+        <button type="button" data-quality="balanced">256²</button>
+        <button type="button" data-quality="lightweight">128²</button>
       </div>
     </div>
   </div>

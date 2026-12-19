@@ -1,18 +1,17 @@
 import * as THREE from 'three';
 
 /**
- * Real 3-Cascade GPU Spectral FFT Ocean Engine for mercelo. Living Ocean World (v2.1)
- * Adapted from ABYSSAL (MIT License, squall01337/abyssal-ocean) with:
- *  - JONSWAP + TMA + Donelan-Banner directional spectrum (WebGL2 Cooley-Tukey MRT FFT)
- *  - Hardware-mipmapped FFT derivative maps (eliminates distant water aliasing/speckle)
- *  - Pre-rendered 512x256 mipmapped equirectangular Golden-Hour Sky + Backlit Cumulus Clouds RT
- *    (zero per-water-pixel FBM cost -> 15-20x faster + smooth roughness-blurred cloud reflections!)
- *  - Crisp limb-darkened low orange-gold sun disc (no blown-out white wash, no fake starburst)
- *  - Physics-driven Jacobian-folding persistent lace foam buffer
- *  - Molten-amber translucent backlit wave crest SSS + concentrated golden glitter path
- *  - Poly Haven CC0 sandy seabed with real inverse-Jacobian refracted-ray FFT caustics
- *  - 8-point GPU wave-height & slope probe (camera underwater + sailboat + flower buoyancy)
- *  - Waterline lens droplets + smooth exposure adaptation + Screen-Space Reflections (SSR)
+ * Real 3-Cascade GPU Spectral FFT Ocean + Breaking Shoreline Surf + Golden Beach Engine (v3)
+ * Foundations (MIT licensed):
+ *  - ABYSSAL (squall01337/abyssal-ocean): 3-cascade Cooley-Tukey GPU WebGL2 FFT,
+ *    Jacobian persistent whitecap foam, refracted seabed caustics, Snell's window, SSR
+ *  - Ocean Water Lab (rahulbhola877/ocean-water-lab): Green's-law shoaling & breaking surf waves
+ *    (`water_surf.glsl`) + directionally-streaked organic breaker lace foam
+ * Upgrades in v3:
+ *  - Monotonic blazing golden-orange sun disc (zero dark outline ring, zero fake starburst)
+ *  - Curved golden coastal sandy beach with wet reflective swash & shallow turquoise sandbar
+ *  - Stronger 3D FFT swells + rich organic whitecap foam + multi-line crashing surf waves
+ *  - Full live real-time parameter API for interactive sliders (sun, waves, surf, foam, clouds, glitter, exposure)
  */
 
 const CASC = 3;
@@ -21,6 +20,43 @@ const BOUND = [(2 * Math.PI * 6.0) / CASC_L[1], (2 * Math.PI * 6.0) / CASC_L[2]]
 const CUT_LO = [0.0001, BOUND[0], BOUND[1]];
 const CUT_HI = [BOUND[0], BOUND[1], 9999.0];
 
+/**
+ * Shared Crescent Golden Beach & Bathymetry Profile (identical in JS & GLSL!)
+ *  - Open ocean down -Z (never blocks the sunset horizon!)
+ *  - Curved golden sandy coastline along the right flank (+X) with wide shallow turquoise sandbar
+ *    so 3-4 parallel surf waves shoal, curl, break into organic whitewater lace, and wash onto wet sand!
+ */
+export function shoreXAt(z) {
+  const dz = z + 24.0;
+  return 27.0 + 9.5 * Math.sin((z + 18.0) * 0.024) + 0.0020 * dz * dz;
+}
+
+export function beachHeightAt(x, z) {
+  const s = x - shoreXAt(z); // > 0 landward (beach), < 0 seaward (ocean)
+  const ripples =
+    Math.sin(x * 0.16 + z * 0.12) * 0.14 +
+    Math.cos(x * 0.07 - z * 0.19) * 0.18;
+
+  if (s >= 0.0) {
+    // Smooth wet swash ramp (0..10m) rising into soft golden coastal dunes (+4.8m max)
+    const swash = Math.min(s, 12.0) * 0.085;
+    const duneT = Math.max(0.0, s - 10.0);
+    const dune = 4.2 * (1.0 - Math.exp(-duneT * 0.038));
+    const microDune =
+      (Math.sin(x * 0.065 + z * 0.05) * 0.45 + Math.cos(x * 0.04 - z * 0.085) * 0.35) *
+      Math.min(1.0, duneT / 14.0);
+    return swash + dune + microDune + ripples * 0.25;
+  }
+
+  // Seaward: gentle turquoise sandbar slope (~0.062) for breaking surf waves, shelving to deep ocean (-32m)
+  const sea = -s; // positive metres seaward of waterline
+  const bar = sea * 0.068; // 0..4.1m deep over first 60m (perfect shoaling surf zone!)
+  const dropT = Math.min(1.0, Math.max(0.0, (sea - 48.0) / 52.0));
+  const dropSmooth = dropT * dropT * (3.0 - 2.0 * dropT);
+  const depth = bar + dropSmooth * 28.0;
+  return -depth + ripples * Math.max(0.15, 1.0 - dropSmooth * 0.8);
+}
+
 const GL_HEAD = `
 precision highp float;
 precision highp int;
@@ -28,6 +64,36 @@ precision highp int;
 vec2 cmul(vec2 a, vec2 b){ return vec2(a.x*b.x - a.y*b.y, a.x*b.y + a.y*b.x); }
 float sat(float x){ return clamp(x, 0.0, 1.0); }
 vec3  sat3(vec3 x){ return clamp(x, 0.0, 1.0); }
+`;
+
+const GL_BEACH = `
+float shoreXAt(float z){
+  float dz = z + 24.0;
+  return 27.0 + 9.5 * sin((z + 18.0) * 0.024) + 0.0020 * dz * dz;
+}
+
+float beachHeightAt(vec2 p){
+  float s = p.x - shoreXAt(p.y);
+  float ripples = sin(p.x * 0.16 + p.y * 0.12) * 0.14 + cos(p.x * 0.07 - p.y * 0.19) * 0.18;
+  if (s >= 0.0){
+    float swash = min(s, 12.0) * 0.085;
+    float duneT = max(0.0, s - 10.0);
+    float dune = 4.2 * (1.0 - exp(-duneT * 0.038));
+    float microDune = (sin(p.x * 0.065 + p.y * 0.05) * 0.45 + cos(p.x * 0.04 - p.y * 0.085) * 0.35)
+                    * min(1.0, duneT / 14.0);
+    return swash + dune + microDune + ripples * 0.25;
+  }
+  float sea = -s;
+  float bar = sea * 0.068;
+  float dropT = sat((sea - 48.0) / 52.0);
+  float dropSmooth = dropT * dropT * (3.0 - 2.0 * dropT);
+  float depth = bar + dropSmooth * 28.0;
+  return -depth + ripples * max(0.15, 1.0 - dropSmooth * 0.8);
+}
+
+float waterDepthAt(vec2 p){
+  return max(-beachHeightAt(p), 0.0);
+}
 `;
 
 const GL_NOISE = `
@@ -56,8 +122,88 @@ float fbm(vec2 p, int oct){
 `;
 
 /**
- * Shared equirectangular sky lookup helper (1 single mipmapped texture fetch per water pixel!)
+ * Breaking shoreline surf waves & streaky lace foam
+ * Adapted directly from Ocean Water Lab (MIT License, rahulbhola877/ocean-water-lab/kit/glsl/water_surf.glsl)
  */
+const GL_SURF = `
+uniform vec4 uSurf;     // deep-water height (m), period (s), breaker index, foam gain
+uniform vec4 uSurfFoam; // trail fraction, streakiness 0..1, texture scale, lingering lace 0..1
+
+struct WaterSurf {
+  float height;
+  vec2  push;
+  vec2  grad;
+  float foam;
+  float breaking;
+  vec2  dir;
+  float phase;
+};
+
+WaterSurf waterSurf(vec2 p, float time){
+  WaterSurf s;
+  s.height = 0.0; s.push = vec2(0.0); s.grad = vec2(0.0);
+  s.foam = 0.0; s.breaking = 0.0; s.dir = vec2(1.0, 0.0); s.phase = 0.5;
+  float H0 = uSurf.x, T = max(uSurf.y, 1.0), gam = uSurf.z;
+  if (H0 <= 0.001) return s;
+  float h = waterDepthAt(p);
+  float h0 = clamp(1.5613 * T * T * 0.06, 3.0, 12.0);
+  if (h >= h0 * 1.9 || h <= 0.0) return s;
+
+  vec2 e = vec2(1.4, 0.0);
+  vec2 g = vec2(waterDepthAt(p + e.xy) - waterDepthAt(p - e.xy),
+                waterDepthAt(p + e.yx) - waterDepthAt(p - e.yx)) / 2.8;
+  float sl = length(g);
+  if (sl < 1e-3) return s;
+  vec2 shore = -g / sl; // towards beach
+
+  float slope = 0.062;
+  float tau = 2.0 * sqrt(h / 9.81) / slope;
+  float vary = 0.55 * sin(dot(p, vec2(0.032, -0.028))) + 0.35 * sin(dot(p, vec2(-0.015, 0.044)));
+  float psi = 6.2831853 * (time + tau) / T + vary;
+  float c = 0.5 + 0.5 * cos(psi);
+  float fadeIn = smoothstep(h0 * 1.9, h0, h);
+  float Hraw = H0 * pow(h0 / max(h, 0.06), 0.25) * fadeIn; // Green's law shoaling
+  float Hb = gam * h;
+  s.breaking = smoothstep(0.68, 1.0, Hraw / max(Hb, 1e-3));
+  float H = min(Hraw, Hb);
+  float k = mix(1.0, 5.2, smoothstep(h0, h0 * 0.22, h));
+  float ck = pow(c, k);
+  float edge = smoothstep(0.0, 0.28, h);
+  s.height = H * (ck - 0.50 / sqrt(k + 0.2)) * edge;
+  // Crests steepen and pitch forward toward the beach as they break!
+  s.push = shore * (0.35 * H * sin(psi) + 0.45 * H * s.breaking * smoothstep(0.65, 1.0, c)) * edge;
+  s.dir = shore;
+  vec2 dpsi = (6.2831853 / T) / (slope * sqrt(9.81 * max(h, 0.06))) * g;
+  s.grad = H * k * pow(c, max(k - 1.0, 0.0)) * (-0.5 * sin(psi)) * dpsi * edge;
+  float ph = fract(psi / 6.2831853);
+  s.phase = ph;
+  s.foam = s.breaking * (smoothstep(0.45, 0.0, ph) + 0.85 * smoothstep(0.92, 1.0, ph)) * uSurf.w;
+  return s;
+}
+
+float waterSurfFoam(vec2 p, WaterSurf s, float footprint){
+  if (s.breaking <= 0.001) return 0.0;
+  float sc = max(uSurfFoam.z, 0.05);
+  vec2 q = p * sc * 1.25;
+  // Directionally streaked foam along the breaking flow (follows curving shoreline cleanly!)
+  vec2 sd = s.dir * ((0.2 + 3.6 * uSurfFoam.y) / 5.0);
+  float n = 0.0;
+  for (int k = 0; k < 5; k++) n += vnoise(q + sd * (float(k) - 2.0));
+  n = clamp((n / 5.0 - 0.5) * mix(1.15, 1.85, uSurfFoam.y) + 0.5, 0.0, 1.0);
+  n = n * 0.78 + vnoise(q * 4.2 + 3.1) * 0.22;
+  float ph = s.phase;
+  float age = smoothstep(0.0, max(uSurfFoam.x, 0.02), ph);
+  float amount = max(1.0 - age, smoothstep(0.96, 1.0, ph)) * s.breaking;
+  float soft = 0.18 + footprint * sc * 0.55;
+  float thr = mix(0.10, 0.86, pow(1.0 - amount, 0.52));
+  float cov = smoothstep(thr, thr + soft, n) * smoothstep(0.0, 0.18, amount);
+  cov *= 0.78 + 0.22 * vnoise(p * sc * 9.0);
+  float lt = 1.0 - 0.42 * uSurfFoam.w;
+  cov = max(cov, smoothstep(lt, lt + soft, n + 0.12) * s.breaking * uSurfFoam.w);
+  return clamp(cov, 0.0, 1.0) * uSurf.w;
+}
+`;
+
 const GL_SKY_SAMPLE = `
 uniform sampler2D uSkyTex;
 uniform vec3 uSunDir;
@@ -65,14 +211,13 @@ uniform vec3 uSunDir;
 vec2 dirToEquirect(vec3 d){
   vec3 n = normalize(d);
   float u = atan(n.z, n.x) / (2.0 * PI) + 0.5;
-  // Map elevation [-0.25 .. +1.0] into [0..1] for high resolution near horizon
   float v = clamp((asin(clamp(n.y, -1.0, 1.0)) + 0.25) / (PI * 0.5 + 0.25), 0.002, 0.998);
   return vec2(u, v);
 }
 
 vec3 sampleSky(vec3 dir, float rough){
   vec2 uv = dirToEquirect(dir);
-  float lod = clamp(rough * 5.5, 0.0, 5.5);
+  float lod = clamp(rough * 5.2, 0.0, 5.2);
   return textureLod(uSkyTex, uv, lod).rgb;
 }
 `;
@@ -128,20 +273,44 @@ function makeButterflyTexture(n) {
   return t;
 }
 
-/**
- * Shallow-to-deep open-ocean seabed profile (NO island mountain blocking the sunset!).
- * Around z = 0..-28: crystal-clear sandy shelf ~3.0m - 5.0m deep for golden caustics,
- * shelving smoothly to -34m deep water offshore.
- */
-export function seabedDepthAt(x, z) {
-  const dLagoon = Math.hypot(x - 0.0, z + 10.0);
-  const t = Math.min(1, Math.max(0, (dLagoon - 22.0) / 55.0));
-  const smooth = t * t * (3 - 2 * t);
-  const ripples =
-    Math.sin(x * 0.24 + z * 0.16) * 0.22 +
-    Math.cos(x * 0.11 - z * 0.29) * 0.18;
-  return -(3.2 + smooth * 31.0) + ripples;
-}
+export const DEFAULT_WORLD_PARAMS = {
+  windSpeed: 12.2,
+  windDir: 252.0,
+  fetch: 280.0,
+  depth: 380.0,
+  swell: 0.88,
+  spread: 0.70,
+  shortWaves: 0.013,
+  amplitude: 1.28,
+  choppiness: 1.58,
+  timeScale: 0.94,
+  // Much richer, realistic open-ocean whitecap foam!
+  foamThreshold: 0.86,
+  foamStrength: 2.15,
+  foamDecay: 0.25,
+  foamAmount: 1.45,
+  // Real shoreline breaking surf parameters (MIT water_surf.glsl)
+  surfHeight: 1.15,
+  surfPeriod: 6.4,
+  surfBreaker: 0.78,
+  surfFoamGain: 1.25,
+  // Crisp glowing low golden-hour sun
+  sunElev: 5.2,
+  sunAzim: 266.0,
+  sunPower: 3.2,
+  cloudAmount: 0.80,
+  // Liquid water optics
+  clarity: 1.45,
+  absorbR: 0.42,
+  absorbG: 0.125,
+  absorbB: 0.085,
+  sssStrength: 2.85,
+  refract: 0.50,
+  // Rendering & grading
+  exposure: 0.98,
+  bloom: 0.24,
+  glitter: 1.45,
+};
 
 export function createAbyssalOceanEngine({
   renderer,
@@ -206,23 +375,22 @@ export function createAbyssalOceanEngine({
     return rt;
   }
 
-  function rtSmooth(w, h, count = 1, mipmapped = false) {
-    const minF = mipmapped ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+  function rtSmooth(w, h, count = 1) {
     const rt = new THREE.WebGLRenderTarget(w, h, {
       type: THREE.HalfFloatType,
       format: THREE.RGBAFormat,
-      minFilter: minF,
+      minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       wrapS: THREE.RepeatWrapping,
       wrapT: THREE.RepeatWrapping,
       depthBuffer: false,
       stencilBuffer: false,
       count,
-      generateMipmaps: mipmapped,
+      generateMipmaps: false,
     });
     rt.textures.forEach((t) => {
-      t.generateMipmaps = mipmapped;
-      t.minFilter = minF;
+      t.generateMipmaps = false;
+      t.minFilter = THREE.LinearFilter;
       t.magFilter = THREE.LinearFilter;
       t.wrapS = THREE.RepeatWrapping;
       t.wrapT = THREE.RepeatWrapping;
@@ -246,59 +414,41 @@ export function createAbyssalOceanEngine({
     return rt;
   }
 
-  // Deep-Contrast Golden-Hour Photographic Calibration
   const P = {
-    // Ocean wave spectrum (rolling swells + smooth glassy liquid curves)
-    windSpeed: 9.4,
-    windDir: 250.0,
-    fetch: 250.0,
-    depth: 380.0,
-    swell: 0.86,
-    spread: 0.70,
-    shortWaves: 0.015, // smooth glossy ripples, zero buzzy noise!
-    amplitude: 1.06,
-    choppiness: 1.44,
-    timeScale: 0.90,
-    // Jacobian-folding persistent foam
-    foamThreshold: 0.62,
-    foamStrength: 1.65,
-    foamDecay: 0.34,
-    foamAmount: 1.15,
-    // Crisp low golden-orange sun directly above horizon
-    sunElev: 4.8,
-    sunAzim: 266.0,
-    sunPower: 2.8,
-    cloudAmount: 0.84,
-    // Liquid water optics: rich dark marine indigo/teal troughs + molten-amber backlit crests
-    clarity: 1.4,
-    absorbR: 0.44,
-    absorbG: 0.13,
-    absorbB: 0.088,
-    scatter: new THREE.Color('#062a38'),
-    sssDeep: new THREE.Color('#168470'),
-    sssAmber: new THREE.Color('#ff8e1c'),
-    sssStrength: 2.75,
-    refract: 0.48,
-    // Controlled cinematic grading (preserves deep sky & crisp orange sun, zero whiteout!)
-    exposure: 0.94,
-    bloom: 0.18,
+    ...DEFAULT_WORLD_PARAMS,
+    scatter: new THREE.Color('#062e3c'),
+    sssDeep: new THREE.Color('#148c78'),
+    sssAmber: new THREE.Color('#ff9422'),
     ssr: qualityPreset.ssr !== false,
-    glitter: 1.25,
     scale: qualityPreset.scale || 1.0,
   };
 
   const sunDir = new THREE.Vector3();
   const sunColor = new THREE.Vector3();
+  const dirLight = new THREE.DirectionalLight(0xff963c, 3.3);
+  const rimLight = new THREE.DirectionalLight(0xffbe68, 1.0);
+  const hemiLight = new THREE.HemisphereLight(0x7892bf, 0x113644, 0.95);
+
   function updateSun() {
     const el = (P.sunElev * Math.PI) / 180;
     const az = (P.sunAzim * Math.PI) / 180;
     sunDir.set(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)).normalize();
-    // Deep saturated amber-orange sunlight (never pale yellow/white!)
-    sunColor.set(1.0, 0.46, 0.12).multiplyScalar(P.sunPower);
+
+    // Smooth physical color transition as user slides sun from low sunset (1°) to afternoon (28°)
+    const highT = Math.min(1, Math.max(0, (P.sunElev - 3.0) / 22.0));
+    const r = 1.0;
+    const g = 0.48 + highT * 0.40;
+    const b = 0.14 + highT * 0.56;
+    sunColor.set(r, g, b).multiplyScalar(P.sunPower);
+
+    dirLight.position.copy(sunDir).multiplyScalar(180);
+    dirLight.color.setRGB(r, g, b);
+    dirLight.intensity = 2.6 + highT * 1.1;
+    rimLight.position.set(sunDir.x * 80, 16 + highT * 30, sunDir.z * 80);
   }
   updateSun();
 
-  /* ── Pre-Rendered 512x256 Mipmapped Sky + Sculpted Backlit Clouds RT ─── */
+  /* ── Pre-Rendered 512x256 Mipmapped Atmospheric Sky + Backlit Cumulus Clouds RT ── */
   const skyRT = new THREE.WebGLRenderTarget(512, 256, {
     type: THREE.HalfFloatType,
     format: THREE.RGBAFormat,
@@ -311,9 +461,6 @@ export function createAbyssalOceanEngine({
     generateMipmaps: true,
   });
 
-  // Sky bake pass: rich twilight-indigo zenith -> coral-rose -> burnt amber horizon +
-  // dramatic backlit cumulus clouds (violet-slate bellies + glowing orange-gold rims!)
-  // Sun disc is drawn razor-sharp in the sky dome pass so it stays crisp at full resolution.
   const skyBakePass = makePass(
     `${GL_HEAD}${GL_NOISE}
 in vec2 vUv;
@@ -343,34 +490,33 @@ void main(){
   float y = max(dir.y, 0.0);
   float ct = dot(dir, uSunDir);
   float sunAlign = sat(ct);
+  float highSun = sat((uSunDir.y - 0.05) / 0.38);
 
-  // Deep saturated golden-hour atmosphere (calibrated so ACES keeps rich amber & twilight indigo!)
-  vec3 zenithCol  = vec3(0.032, 0.068, 0.195);
-  vec3 upperBlue  = vec3(0.11,  0.15,  0.32);
-  vec3 coralMid   = vec3(0.44,  0.17,  0.15);
-  vec3 amberHoriz = vec3(0.86,  0.29,  0.055);
+  // Smoothly adapts as you slide Sun Elevation from deep golden sunset to bright coastal afternoon!
+  vec3 zenithCol  = mix(vec3(0.032, 0.072, 0.21), vec3(0.08, 0.24, 0.58), highSun);
+  vec3 upperBlue  = mix(vec3(0.12,  0.16,  0.34), vec3(0.24, 0.46, 0.78), highSun);
+  vec3 coralMid   = mix(vec3(0.46,  0.19,  0.16), vec3(0.48, 0.64, 0.82), highSun);
+  vec3 amberHoriz = mix(vec3(0.92,  0.34,  0.07), vec3(0.76, 0.82, 0.88), highSun);
 
-  vec3 col = mix(amberHoriz, coralMid, smoothstep(0.0, 0.13, y));
-  col = mix(col, upperBlue, smoothstep(0.10, 0.34, y));
-  col = mix(col, zenithCol, smoothstep(0.28, 0.75, y));
+  vec3 col = mix(amberHoriz, coralMid, smoothstep(0.0, 0.14, y));
+  col = mix(col, upperBlue, smoothstep(0.11, 0.36, y));
+  col = mix(col, zenithCol, smoothstep(0.28, 0.76, y));
 
-  // Tight, warm fiery-orange solar glow (NO blown-out white wash across the sky!)
-  float horizMask = exp(-y * 6.5);
-  col += vec3(0.72, 0.21, 0.025) * pow(sunAlign, 4.0) * (0.35 + 0.65 * horizMask);
-  col += vec3(1.15, 0.38, 0.055) * pow(sunAlign, 24.0) * (0.40 + 0.75 * horizMask);
-  col += vec3(1.85, 0.78, 0.16)  * pow(sunAlign, 140.0) * 0.95;
+  // Warm smooth Mie atmospheric scatter around sun (STRICTLY dimmer than the crisp sun disc!)
+  float horizMask = exp(-y * 5.8);
+  vec3 warmGlow = mix(vec3(0.85, 0.28, 0.04), vec3(0.75, 0.68, 0.52), highSun);
+  col += warmGlow * pow(sunAlign, 4.0) * (0.32 + 0.55 * horizMask);
+  col += mix(vec3(1.15, 0.44, 0.08), vec3(1.1, 0.95, 0.72), highSun) * pow(sunAlign, 22.0) * 0.55;
 
-  // Deep cool twilight behind the viewer so ocean reflections have rich indigo-vs-gold contrast
   float antiSun = sat(-ct);
-  col = mix(col, vec3(0.03, 0.055, 0.14), antiSun * smoothstep(0.0, 0.24, y) * 0.62);
+  col = mix(col, mix(vec3(0.03, 0.055, 0.14), vec3(0.10, 0.22, 0.44), highSun), antiSun * smoothstep(0.0, 0.24, y) * 0.55);
 
-  // Dramatic backlit cumulus clouds (violet-slate bellies + blazing golden-orange silver linings)
+  // Sculpted backlit cumulus clouds (violet-slate bellies + molten-gold silver-lined rims)
   if (dir.y > 0.006 && uCloudAmount > 0.01){
     float planeDist = 1.0 / (dir.y + 0.095);
     vec2 uv = dir.xz * planeDist * 0.44;
-    // Clear a small dramatic window right around the low sun so the crisp orange sun disc shines cleanly!
-    float sunClear = 1.0 - smoothstep(0.05, 0.18, acos(clamp(ct, -1.0, 1.0))) * 0.68;
-    float dens = cloudShape(uv, uTime) * (1.0 - sunClear * 0.55);
+    float sunClear = 1.0 - smoothstep(0.04, 0.16, acos(clamp(ct, -1.0, 1.0))) * 0.72;
+    float dens = cloudShape(uv, uTime) * (1.0 - sunClear * 0.58);
 
     if (dens > 0.008){
       vec2 sunStep = normalize(uSunDir.xz + vec2(1e-5)) * 0.095;
@@ -380,24 +526,23 @@ void main(){
       float powder = 1.0 - exp(-dens * 4.2);
       float hg = hgPhase(ct, 0.74) * 1.6 + hgPhase(ct, 0.28) * 0.45;
 
-      // Rich violet-indigo cloud bellies in shadow (like reference clouds!)
-      vec3 bellyCol = mix(vec3(0.07, 0.065, 0.15), vec3(0.24, 0.12, 0.17), sat(ct * 0.5 + 0.5));
-      vec3 litCol   = vec3(1.18, 0.44, 0.11);
-      vec3 rimCol   = vec3(2.65, 1.18, 0.26);
+      vec3 bellySunset = mix(vec3(0.075, 0.07, 0.16), vec3(0.26, 0.13, 0.18), sat(ct * 0.5 + 0.5));
+      vec3 bellyCol = mix(bellySunset, vec3(0.42, 0.48, 0.58), highSun);
+      vec3 litCol   = mix(vec3(1.22, 0.48, 0.12), vec3(1.35, 1.32, 1.28), highSun);
+      vec3 rimCol   = mix(vec3(2.85, 1.30, 0.30), vec3(2.40, 2.30, 2.10), highSun);
 
       float rim = sat((1.0 - dens * 0.82) * lightT * (0.45 + 2.4 * pow(sunAlign, 2.5)));
-      vec3 cCol = mix(bellyCol, litCol, sat(lightT * (0.28 + 0.72 * powder)));
+      vec3 cCol = mix(bellyCol, litCol, sat(lightT * (0.30 + 0.70 * powder)));
       cCol += rimCol * rim * (0.35 + 0.65 * sat(hg * 0.35));
 
       float horizFade = smoothstep(0.01, 0.13, dir.y);
       float alpha = sat(dens * 1.25) * horizFade;
-      // Gentle aerial tint near the horizon
-      cCol = mix(amberHoriz * 0.85, cCol, smoothstep(0.012, 0.18, dir.y));
+      cCol = mix(amberHoriz * 0.88, cCol, smoothstep(0.012, 0.18, dir.y));
       col = mix(col, cCol, alpha);
     }
   }
 
-  oC = vec4(clamp(col, vec3(0.0), vec3(18.0)), 1.0);
+  oC = vec4(clamp(col, vec3(0.0), vec3(16.0)), 1.0);
 }`,
     {
       uSunDir: { value: sunDir },
@@ -415,13 +560,11 @@ void main(){
   const foamRT = [];
   for (let c = 0; c < CASC; c++) {
     h0RT.push(rtRaw(N, N, 1));
-    // Fast HalfFloat linear filtering + analytical distance rolloff (matches Abyssal's 20+ FPS speed!)
-    resRT.push(rtSmooth(N, N, 2, false));
-    foamRT.push([rtSmooth(N, N, 1, false), rtSmooth(N, N, 1, false)]);
+    resRT.push(rtSmooth(N, N, 2));
+    foamRT.push([rtSmooth(N, N, 1), rtSmooth(N, N, 1)]);
   }
   let foamIdx = 0;
 
-  // PASS 1: Initial JONSWAP + TMA + Donelan-Banner spectrum h0(k)
   const h0Pass = makePass(
     `${GL_HEAD}
 uniform float uN, uL, uWind, uFetch, uDepth, uSwell, uSpread, uShort, uCutLo, uCutHi, uAmp;
@@ -499,23 +642,13 @@ void main(){
   oH0 = vec4(a, b.x, -b.y);
 }`,
     {
-      uN: { value: N },
-      uL: { value: 1 },
-      uWind: { value: 1 },
-      uFetch: { value: 1 },
-      uDepth: { value: 1 },
-      uSwell: { value: 0 },
-      uSpread: { value: 0 },
-      uShort: { value: 0 },
-      uCutLo: { value: 0 },
-      uCutHi: { value: 0 },
-      uAmp: { value: 1 },
-      uWindDir: { value: new THREE.Vector2(1, 0) },
-      uSeed: { value: 1337 },
+      uN: { value: N }, uL: { value: 1 }, uWind: { value: 1 }, uFetch: { value: 1 },
+      uDepth: { value: 1 }, uSwell: { value: 0 }, uSpread: { value: 0 }, uShort: { value: 0 },
+      uCutLo: { value: 0 }, uCutHi: { value: 0 }, uAmp: { value: 1 },
+      uWindDir: { value: new THREE.Vector2(1, 0) }, uSeed: { value: 1337 },
     }
   );
 
-  // PASS 2: Time evolution
   const specPass = makePass(
     `${GL_HEAD}
 uniform sampler2D uH0;
@@ -538,7 +671,6 @@ void main(){
     { uH0: { value: null }, uN: { value: N }, uL: { value: 1 }, uTime: { value: 0 }, uDepth: { value: 1 } }
   );
 
-  // PASS 3: Cooley-Tukey butterfly (2 MRT slots)
   const bfPass = makePass(
     `${GL_HEAD}
 uniform sampler2D uSrc0, uSrc1, uBf;
@@ -557,16 +689,9 @@ void main(){
   o0 = vec4(a0.rg + cmul(tw, b0.rg), a0.ba + cmul(tw, b0.ba));
   o1 = vec4(a1.rg + cmul(tw, b1.rg), a1.ba + cmul(tw, b1.ba));
 }`,
-    {
-      uSrc0: { value: null },
-      uSrc1: { value: null },
-      uBf: { value: butterflyTex },
-      uStage: { value: 0 },
-      uDir: { value: 0 },
-    }
+    { uSrc0: { value: null }, uSrc1: { value: null }, uBf: { value: butterflyTex }, uStage: { value: 0 }, uDir: { value: 0 } }
   );
 
-  // PASS 4: Unpack displacement + Jacobian + derivatives
   const asmPass = makePass(
     `${GL_HEAD}
 uniform sampler2D uSrc0, uSrc1;
@@ -587,7 +712,6 @@ void main(){
     { uSrc0: { value: null }, uSrc1: { value: null }, uN: { value: N }, uChop: { value: 1 } }
   );
 
-  // PASS 5: Temporal foam accumulation (physics Jacobian folding + diffuse + decay)
   const foamPass = makePass(
     `${GL_HEAD}
 uniform sampler2D uDisp, uPrev;
@@ -604,20 +728,16 @@ void main(){
           + (texture(uPrev, uv + vec2( t, t)).r + texture(uPrev, uv + vec2( t,-t)).r
           +  texture(uPrev, uv + vec2(-t, t)).r + texture(uPrev, uv + vec2(-t,-t)).r)*0.03;
   p *= exp(-uDecay*uDt);
-  oFoam = vec4(max(p - 0.025*uDt, inj));
+  oFoam = vec4(max(p - 0.02*uDt, inj));
 }`,
     {
-      uDisp: { value: null },
-      uPrev: { value: null },
-      uN: { value: N },
-      uThresh: { value: 0.52 },
-      uStrength: { value: 1.4 },
-      uDecay: { value: 0.35 },
-      uDt: { value: 0.016 },
+      uDisp: { value: null }, uPrev: { value: null }, uN: { value: N },
+      uThresh: { value: P.foamThreshold }, uStrength: { value: P.foamStrength },
+      uDecay: { value: P.foamDecay }, uDt: { value: 0.016 },
     }
   );
 
-  // PASS 6: 8x1 GPU wave-height & normal probe
+  // 8x1 GPU wave-height & normal probe
   const PROBE_COUNT = 8;
   const probeRT = new THREE.WebGLRenderTarget(PROBE_COUNT, 1, {
     type: THREE.UnsignedByteType,
@@ -653,22 +773,16 @@ void main(){
   oC = vec4(hi/255.0, (v - hi*256.0)/255.0, sx*0.5 + 0.5, sz*0.5 + 0.5);
 }`,
     {
-      uD0: { value: null },
-      uD1: { value: null },
-      uD2: { value: null },
-      uV0: { value: null },
-      uV1: { value: null },
-      uV2: { value: null },
+      uD0: { value: null }, uD1: { value: null }, uD2: { value: null },
+      uV0: { value: null }, uV1: { value: null }, uV2: { value: null },
       uPos: { value: probePositions },
-      uL0: { value: CASC_L[0] },
-      uL1: { value: CASC_L[1] },
-      uL2: { value: CASC_L[2] },
+      uL0: { value: CASC_L[0] }, uL1: { value: CASC_L[1] }, uL2: { value: CASC_L[2] },
     }
   );
   const probeBuf = new Uint8Array(PROBE_COUNT * 4);
   const probeResults = Array.from({ length: PROBE_COUNT }, () => ({ h: 0, sx: 0, sz: 0 }));
 
-  /* ── Sky Dome (reads 512x256 baked cloud sky + draws RAZOR-SHARP orange sunset sun disc!) ─ */
+  /* ── Sky Dome — FIXED Photographic Monotonic Blazing Sun (ZERO dark ring!) ─ */
   const skyMat = new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
     side: THREE.BackSide,
@@ -695,19 +809,29 @@ void main(){
   vec3 dir = normalize(vW - uCamPos);
   vec3 col = sampleSky(dir, 0.0);
 
-  // Crisp, unmistakably visible low orange-gold sun disc (limb-darkened, rich amber core!)
-  if (dir.y > -0.015){
-    float ct = dot(dir, uSunDir);
-    float cosR = cos(0.029); // ~1.66 deg cinematic sunset disc
-    float edge = smoothstep(cosR - 0.00045, cosR + 0.00035, ct);
-    if (edge > 0.001){
-      float r2 = sat((1.0 - ct) / max(1.0 - cosR, 1e-5));
-      float limb = sqrt(max(1.0 - r2, 0.0));
-      // Deep fiery orange-red limb -> rich golden-amber core (NEVER clips to flat white!)
-      vec3 discCol = mix(vec3(2.4, 0.34, 0.03), vec3(4.2, 1.65, 0.24), pow(limb, 0.72));
-      float aboveHoriz = smoothstep(-0.006, 0.006, dir.y);
-      col = mix(col, discCol, edge * aboveHoriz);
-    }
+  // FIXED PHOTOGRAPHIC SUN: strictly monotonic brightness outward (zero dark outline ring!)
+  float ct = dot(dir, uSunDir);
+  float ang = acos(clamp(ct, -1.0, 1.0));
+  float highSun = sat((uSunDir.y - 0.05) / 0.38);
+  float aboveHoriz = smoothstep(-0.008, 0.006, dir.y);
+
+  // 1. Soft atmospheric corona tightly hugging the sun disc (additive so NEVER darker than sky!)
+  float coronaTight = exp(-ang * 22.0);
+  float coronaBroad = exp(-ang * 6.5);
+  vec3 coronaCol = mix(vec3(2.3, 0.72, 0.12), vec3(1.8, 1.45, 0.95), highSun);
+  col += coronaCol * (coronaTight * 1.15 + coronaBroad * 0.28) * aboveHoriz;
+
+  // 2. Crisp blazing solar disc with bright golden-white core -> warm molten-amber rim
+  float sunRadius = 0.0255; // ~1.46 deg cinematic golden-hour sun
+  float discMask = smoothstep(sunRadius + 0.0022, sunRadius - 0.0018, ang) * aboveHoriz;
+  if (discMask > 0.001){
+    float r = sat(ang / sunRadius);
+    float center = sqrt(max(1.0 - r * r, 0.0));
+    vec3 rimCol  = mix(vec3(5.5, 1.9, 0.28), vec3(6.5, 4.8, 2.4), highSun);
+    vec3 coreCol = mix(vec3(11.5, 6.4, 2.1), vec3(13.0, 11.5, 8.8), highSun);
+    vec3 sunDisc = mix(rimCol, coreCol, pow(center, 0.55));
+    // Additive-safe max/mix guarantees sun edge is ALWAYS brighter than surrounding sky!
+    col = max(col, mix(col, sunDisc, discMask));
   }
 
   oC = vec4(col, 1.0);
@@ -717,17 +841,20 @@ void main(){
   skyMesh.frustumCulled = false;
   skyMesh.renderOrder = -1000;
 
-  /* ── Clean Open-Ocean Sandy Seabed with Real Refracted-Ray FFT Caustics ─ */
-  const BED_SIZE = 420.0;
-  const BED_SEG = 140;
-  const seabedGeo = new THREE.PlaneGeometry(BED_SIZE, BED_SIZE, BED_SEG, BED_SEG);
+  /* ── Golden Sandy Beach + Shallow Turquoise Seabed Mesh (Poly Haven CC0 Sand PBR!) ─ */
+  const BED_W = 260.0;
+  const BED_D = 320.0;
+  const BED_SEG = 160;
+  const seabedGeo = new THREE.PlaneGeometry(BED_W, BED_D, BED_SEG, BED_SEG);
   seabedGeo.rotateX(-Math.PI / 2);
+  // Center terrain slightly right (+36, -24) so the curved beach & dunes are super detailed!
+  seabedGeo.translate(36.0, 0.0, -24.0);
   {
     const pos = seabedGeo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
       const z = pos.getZ(i);
-      pos.setY(i, seabedDepthAt(x, z));
+      pos.setY(i, beachHeightAt(x, z));
     }
     seabedGeo.computeVertexNormals();
   }
@@ -736,6 +863,7 @@ void main(){
     glslVersion: THREE.GLSL3,
     side: THREE.FrontSide,
     uniforms: {
+      uSkyTex: { value: skyRT.texture },
       uSunDir: { value: sunDir },
       uCamPos: { value: new THREE.Vector3() },
       uSunColor: { value: sunColor },
@@ -745,6 +873,7 @@ void main(){
       uL2: { value: CASC_L[2] },
       uSandDiff: { value: sandDiffuseTex },
       uSandNor: { value: sandNormalTex },
+      uTime: { value: 0 },
     },
     vertexShader: `${GL_HEAD}
 in vec3 position;
@@ -757,12 +886,12 @@ void main(){
   vN = normalize(mat3(modelMatrix)*normal);
   gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0);
 }`,
-    fragmentShader: `${GL_HEAD}
+    fragmentShader: `${GL_HEAD}${GL_NOISE}${GL_SKY_SAMPLE}
 in vec3 vW;
 in vec3 vN;
-uniform vec3 uSunDir, uCamPos, uSunColor;
+uniform vec3 uCamPos, uSunColor;
 uniform sampler2D uDeriv1, uDeriv2, uSandDiff, uSandNor;
-uniform float uL1, uL2;
+uniform float uL1, uL2, uTime;
 layout(location=0) out vec4 oC;
 
 vec2 slopeAt(vec2 p){
@@ -787,25 +916,55 @@ void main(){
   vec2 uv = vW.xz * 0.14;
   vec3 sandTex = texture(uSandDiff, uv).rgb;
   vec3 sandNor = texture(uSandNor, uv).rgb * 2.0 - 1.0;
-  vec3 N = normalize(vN + vec3(sandNor.x, 0.0, sandNor.y) * 0.35);
+  // Wind-rippled fine sand micro-normal
+  float duneRipple = sin(vW.x * 3.8 + fbm(vW.xz * 0.4, 2) * 3.0) * 0.06;
+  vec3 N = normalize(vN + vec3(sandNor.x + duneRipple, 0.0, sandNor.y) * 0.32);
+  vec3 V = normalize(uCamPos - vW);
 
-  vec3 alb = mix(vec3(0.76, 0.62, 0.42), sandTex * vec3(1.08, 0.98, 0.84), 0.72);
-  float depth = max(-vW.y, 0.0);
+  // Dry warm golden tropical beach sand vs dark glistening wet swash sand!
+  vec3 drySand = mix(vec3(0.84, 0.70, 0.48), sandTex * vec3(1.16, 1.04, 0.86), 0.68);
+  vec3 wetSand = drySand * vec3(0.46, 0.43, 0.40);
+  // Swash wetness reaches smoothly up to y = +0.75m with natural organic waterline wave edge
+  float swashEdge = 0.72 + 0.18 * sin(vW.z * 0.14 + uTime * 0.45) + 0.12 * fbm(vW.xz * 0.25, 2);
+  float wetness = 1.0 - smoothstep(-0.05, swashEdge, vW.y);
+  vec3 alb = mix(drySand, wetSand, wetness * 0.82);
 
-  vec3 sunL = uSunColor * 0.55 + vec3(0.45, 0.34, 0.20);
-  float ndl = sat(dot(N, normalize(vec3(uSunDir.x, max(uSunDir.y, 0.34), uSunDir.z))));
-  vec3 amb = vec3(0.11, 0.32, 0.38);
-  vec3 col = alb * (sunL * ndl * 0.82 + amb * 0.75);
+  vec3 sunL = uSunColor * 0.68 + vec3(0.32, 0.22, 0.12);
+  vec3 effSunDir = normalize(vec3(uSunDir.x, max(uSunDir.y, 0.18), uSunDir.z));
+  float ndl = sat(dot(N, effSunDir));
+  vec3 skyAmb = sampleSky(vec3(0.0, 1.0, 0.0), 0.85) * 0.75 + sampleSky(N, 0.65) * 0.35;
+  vec3 col = alb * (sunL * ndl * 0.92 + skyAmb * 0.72);
 
-  // Shimmering refracted-ray golden caustics on shallow coastal sand
-  float c = causticTerm(vW);
-  float cShape = pow(smoothstep(0.95, 2.5, c), 1.4);
-  float atten = exp(-depth * 0.12);
-  vec3 causticTint = mix(vec3(1.35, 0.86, 0.34), vec3(0.45, 0.92, 0.85), smoothstep(2.5, 11.0, depth));
-  col += alb * causticTint * cShape * atten * 2.5;
+  // ABOVE WATER: Glistening wet beach sand reflects the golden sunset sky & sun!
+  if (vW.y >= -0.05){
+    float wetSpecMask = wetness * smoothstep(-0.05, 0.08, vW.y);
+    if (wetSpecMask > 0.01){
+      vec3 R = reflect(-V, N);
+      if (R.y < 0.0) R.y = abs(R.y) * 0.35;
+      float F = 0.03 + 0.97 * pow(1.0 - sat(dot(N, V)), 5.0);
+      vec3 skyRefl = sampleSky(R, 0.18);
+      vec3 H = normalize(uSunDir + V);
+      float sunGlint = pow(sat(dot(N, H)), 90.0);
+      col = mix(col, skyRefl, wetSpecMask * F * 0.78);
+      col += uSunColor * sunGlint * wetSpecMask * 0.95;
+    }
+    // Aerial perspective on distant dunes
+    float dist = length(uCamPos - vW);
+    float fogF = 1.0 - exp(-dist * dist * 0.000000012);
+    col = mix(col, sampleSky(normalize(vW - uCamPos), 0.35), sat(fogF));
+  } else {
+    // UNDERWATER SEABED: Real refracted-ray GPU FFT caustics dancing on shallow golden sand!
+    float depth = -vW.y;
+    float c = causticTerm(vW);
+    float cShape = pow(smoothstep(0.92, 2.45, c), 1.38);
+    float atten = exp(-depth * 0.13);
+    vec3 causticTint = mix(vec3(1.45, 0.94, 0.38), vec3(0.42, 0.94, 0.86), smoothstep(2.2, 10.0, depth));
+    col += alb * causticTint * cShape * atten * 2.65;
+  }
 
-  float edgeFade = smoothstep(110.0, 195.0, length(vW.xz));
-  col = mix(col, vec3(0.012, 0.045, 0.068), edgeFade);
+  // Smooth fade at far underwater border so there's never a hard mesh seam
+  float farEdge = smoothstep(105.0, 145.0, length(vW.xz - vec2(36.0, -24.0)));
+  if (vW.y < -1.0) col = mix(col, vec3(0.012, 0.048, 0.068), farEdge);
 
   oC = vec4(min(col, vec3(60.0)), 1.0);
 }`,
@@ -813,9 +972,9 @@ void main(){
   const seabedMesh = new THREE.Mesh(seabedGeo, seabedMat);
 
   /* ── Camera-Centred Exponential Radial Ocean Mesh ────────────────────── */
-  const OCEAN_RINGS = qualityPreset.rings || 280;
-  const OCEAN_SEGS = qualityPreset.segs || 384;
-  const OCEAN_RMIN = 0.8;
+  const OCEAN_RINGS = qualityPreset.rings || 180;
+  const OCEAN_SEGS = qualityPreset.segs || 260;
+  const OCEAN_RMIN = 0.75;
   const OCEAN_RMAX = 22000.0;
   const oceanGeo = new THREE.BufferGeometry();
   {
@@ -857,10 +1016,10 @@ void main(){
   }
 
   const flowerCenters = [
-    new THREE.Vector3(-1.15, 0, -10.4),
-    new THREE.Vector3(0.85, 0, -11.3),
-    new THREE.Vector3(-0.25, 0, -12.6),
-    new THREE.Vector3(1.75, 0, -10.1),
+    new THREE.Vector3(-0.78, 0, -10.55),
+    new THREE.Vector3(0.48, 0, -11.05),
+    new THREE.Vector3(-0.10, 0, -11.75),
+    new THREE.Vector3(1.15, 0, -10.35),
   ];
 
   const oceanU = {
@@ -868,18 +1027,10 @@ void main(){
     uSunDir: { value: sunDir },
     uCamPos: { value: new THREE.Vector3() },
     uSunColor: { value: sunColor },
-    uD0: { value: null },
-    uD1: { value: null },
-    uD2: { value: null },
-    uV0: { value: null },
-    uV1: { value: null },
-    uV2: { value: null },
-    uF0: { value: null },
-    uF1: { value: null },
-    uF2: { value: null },
-    uL0: { value: CASC_L[0] },
-    uL1: { value: CASC_L[1] },
-    uL2: { value: CASC_L[2] },
+    uD0: { value: null }, uD1: { value: null }, uD2: { value: null },
+    uV0: { value: null }, uV1: { value: null }, uV2: { value: null },
+    uF0: { value: null }, uF1: { value: null }, uF2: { value: null },
+    uL0: { value: CASC_L[0] }, uL1: { value: CASC_L[1] }, uL2: { value: CASC_L[2] },
     uSceneColor: { value: null },
     uSceneDepth: { value: null },
     uResolution: { value: new THREE.Vector2(1, 1) },
@@ -890,31 +1041,34 @@ void main(){
     uScatter: { value: new THREE.Vector3(P.scatter.r, P.scatter.g, P.scatter.b) },
     uSSSDeep: { value: new THREE.Vector3(P.sssDeep.r, P.sssDeep.g, P.sssDeep.b) },
     uSSSAmber: { value: new THREE.Vector3(P.sssAmber.r, P.sssAmber.g, P.sssAmber.b) },
-    uFoamColor: { value: new THREE.Vector3(0.96, 0.91, 0.85) },
+    uFoamColor: { value: new THREE.Vector3(0.98, 0.95, 0.90) },
     uSSSStrength: { value: P.sssStrength },
     uFoamAmount: { value: P.foamAmount },
     uRefract: { value: P.refract },
     uSSR: { value: P.ssr ? 1.0 : 0.0 },
     uUnderwater: { value: 0.0 },
-    uFogDensity: { value: 0.00011 },
+    uFogDensity: { value: 0.000105 },
     uGlitter: { value: P.glitter },
     uFlowerCenters: { value: flowerCenters },
+    uSurf: { value: new THREE.Vector4(P.surfHeight, P.surfPeriod, P.surfBreaker, P.surfFoamGain) },
+    uSurfFoam: { value: new THREE.Vector4(0.62, 0.78, 0.24, 0.55) },
   };
 
   const oceanMat = new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
     side: THREE.DoubleSide,
     uniforms: oceanU,
-    vertexShader: `${GL_HEAD}
+    vertexShader: `${GL_HEAD}${GL_BEACH}${GL_NOISE}${GL_SURF}
 in vec3 position;
 uniform mat4 viewMatrix, projectionMatrix;
 uniform vec3 uCamPos;
 uniform sampler2D uD0, uD1, uD2;
-uniform float uL0, uL1, uL2;
+uniform float uL0, uL1, uL2, uTime;
 out vec3 vW;
 out vec3 vDisp;
 out float vDist;
 out float vViewZ;
+out float vShoal;
 void main(){
   vec3 p = vec3(position.x + uCamPos.x, 0.0, position.z + uCamPos.z);
   float d = length(position.xz);
@@ -924,19 +1078,40 @@ void main(){
   vec3 disp = textureLod(uD0, p.xz/uL0, 0.0).xyz*w0
             + textureLod(uD1, p.xz/uL1, 0.0).xyz*w1
             + textureLod(uD2, p.xz/uL2, 0.0).xyz*w2;
+
+  // Dampen deep-water FFT smoothly right at the beach edge, and ADD real shoaling breaking surf!
+  float bed = beachHeightAt(p.xz);
+  float wd = max(-bed, 0.0);
+  float shoal = smoothstep(0.0, 4.5, wd);
+  disp.xz *= mix(0.10, 1.0, shoal);
+  disp.y  *= mix(0.18, 1.0, shoal);
+
+  // Real Green's-law shoaling & leaning breaking surf waves along the golden beach!
+  WaterSurf surf = waterSurf(p.xz, uTime);
+  disp.y  += surf.height;
+  disp.xz += surf.push;
+
+  // Gentle shoreline swash run-up tongue over wet sand
+  if (bed > -0.35 && bed < 0.55){
+    float swashWave = 0.24 * (0.5 + 0.5 * sin(uTime * 0.95 - p.z * 0.055));
+    disp.y = max(disp.y, swashWave * smoothstep(0.55, -0.1, bed));
+  }
+
   p += disp;
   vW = p;
   vDisp = disp;
   vDist = d;
+  vShoal = shoal;
   vec4 mv = viewMatrix*vec4(p, 1.0);
   vViewZ = -mv.z;
   gl_Position = projectionMatrix*mv;
 }`,
-    fragmentShader: `${GL_HEAD}${GL_NOISE}${GL_SKY_SAMPLE}${GL_DEPTH}
+    fragmentShader: `${GL_HEAD}${GL_BEACH}${GL_NOISE}${GL_SURF}${GL_SKY_SAMPLE}${GL_DEPTH}
 in vec3 vW;
 in vec3 vDisp;
 in float vDist;
 in float vViewZ;
+in float vShoal;
 uniform mat4 viewMatrix, projectionMatrix;
 uniform vec3 uCamPos, uSunColor, uAbsorb, uScatter, uSSSDeep, uSSSAmber, uFoamColor;
 uniform sampler2D uV0, uV1, uV2, uF0, uF1, uF2, uSceneColor, uSceneDepth;
@@ -950,7 +1125,12 @@ void main(){
   float dist = length(toEye);
   vec3 V = toEye / max(dist, 1e-4);
 
-  /* ---- Hardware-mipmapped FFT cascade normals (silky smooth, ZERO speckle!) ---- */
+  // Smooth shoreline clip (avoids jagged triangle notches along wet swash edge!)
+  float bed = beachHeightAt(vW.xz);
+  float wd = vW.y - bed;
+  if (wd < -0.18 && uUnderwater < 0.5) discard;
+
+  /* ---- Smooth distance-filtered FFT + Breaking Surf Normals ---- */
   float n0 = 1.0 - smoothstep(2600.0, 10500.0, dist);
   float n1 = 1.0 - smoothstep( 320.0,  1800.0, dist);
   float n2 = 1.0 - smoothstep(  24.0,   160.0, dist);
@@ -958,7 +1138,8 @@ void main(){
           + texture(uV1, vW.xz/uL1) * n1
           + texture(uV2, vW.xz/uL2) * n2;
 
-  // Delicate concentric water ripples around floating flowers
+  WaterSurf surf = waterSurf(vW.xz, uTime);
+
   vec2 rippleGrad = vec2(0.0);
   if (dist < 36.0){
     for (int i = 0; i < 4; i++){
@@ -972,29 +1153,48 @@ void main(){
     }
   }
 
-  vec3 N = normalize(vec3(-(dv.x + rippleGrad.x)/(1.0 + dv.z*0.75), 1.0, -(dv.y + rippleGrad.y)/(1.0 + dv.w*0.75)));
+  float sn = mix(0.28, 1.0, vShoal);
+  vec3 N = normalize(vec3(
+    -(dv.x * sn + surf.grad.x + rippleGrad.x) / (1.0 + dv.z * 0.72),
+    1.0,
+    -(dv.y * sn + surf.grad.y + rippleGrad.y) / (1.0 + dv.w * 0.72)
+  ));
   float facing = dot(V, N);
 
-  /* ---- Distance roughness widening (liquid silk horizon + concentrated glitter!) ---- */
   float rough = clamp(
-    0.018 + 0.085*(1.0 - n2) + 0.12*(1.0 - n1) + smoothstep(300.0, 2800.0, dist)*0.16,
-    0.018,
+    0.017 + 0.085*(1.0 - n2) + 0.12*(1.0 - n1) + smoothstep(300.0, 2800.0, dist)*0.16,
+    0.017,
     0.38
   );
 
-  /* ---- Physics-driven Jacobian persistent lace foam ---- */
-  float foam = texture(uF0, vW.xz/uL0).r * 0.65 * n0
-             + texture(uF1, vW.xz/uL1).r * n1
-             + texture(uF2, vW.xz/uL2).r * n2 * 0.85;
-  float fnCoarse = fbm(vW.xz * 0.45 + vec2(uTime*0.04, -uTime*0.03), 3);
-  float fnFine   = vnoise(vW.xz * 2.6 - vec2(uTime*0.08, uTime*0.05));
-  float foamMask = smoothstep(0.28, 0.80, foam * uFoamAmount * (0.45 + 0.95*fnCoarse));
-  foam = sat(foamMask * (0.55 + 0.60*fnFine) * (1.0 - smoothstep(450.0, 2200.0, dist)));
+  /* ---- MULTI-LAYER REALISTIC SEA FOAM:
+          1) Open-ocean FFT Jacobian whitecaps + lace trails
+          2) Shoreline breaking surf rollers + directionally-streaked bubble foam
+          3) Receding shoreline swash lace right along the golden sand! ---- */
+  float fftFoam = texture(uF0, vW.xz/uL0).r * 0.75 * n0
+                + texture(uF1, vW.xz/uL1).r * n1 * 1.1
+                + texture(uF2, vW.xz/uL2).r * n2 * 0.95;
+  float fnCoarse = fbm(vW.xz * 0.38 + vec2(uTime*0.04, -uTime*0.03), 3);
+  float fnFine   = vnoise(vW.xz * 2.8 - vec2(uTime*0.09, uTime*0.06));
+  // Organic bubble-lace holes so foam looks frothy & textured, never flat white paint
+  float whitecap = smoothstep(0.18, 0.74, fftFoam * uFoamAmount * (0.45 + 1.05*fnCoarse));
+  whitecap *= (0.62 + 0.55*fnFine) * (1.0 - smoothstep(480.0, 2400.0, dist));
 
-  /* ---- Refraction + Beer-Lambert depth absorption + deep marine liquid scatter ---- */
+  // Real breaking surf foam along the beach sandbar (from water_surf.glsl)
+  float footprint = max(dist * 0.0022, 0.02);
+  float surfFoam = waterSurfFoam(vW.xz, surf, footprint) * clamp(uFoamAmount * 0.82, 0.0, 2.0);
+
+  // Delicate bubbly shoreline swash edge where water kisses the wet golden sand!
+  float swashBand = (1.0 - smoothstep(0.0, 1.35, max(wd, 0.0))) * smoothstep(-0.02, 0.05, wd);
+  float swashLace = smoothstep(0.28, 0.76, fnCoarse * 0.75 + fnFine * 0.45 + 0.25 * sin(wd * 5.2 - uTime * 2.1));
+  float shoreFoam = swashBand * (0.55 + 0.55 * swashLace) * clamp(uFoamAmount * 0.85, 0.0, 1.6);
+
+  float foam = sat(max(max(whitecap, surfFoam), shoreFoam));
+
+  /* ---- Refraction + Beer-Lambert depth absorption + shallow turquoise glow ---- */
   vec2 suv = gl_FragCoord.xy / uResolution;
   float z0 = linearZ(texture(uSceneDepth, suv).r);
-  vec2 off = N.xz * uRefract * min(0.068, 2.5 / max(vViewZ, 1.0));
+  vec2 off = N.xz * uRefract * min(0.065, 2.4 / max(vViewZ, 1.0)) * smoothstep(0.0, 0.5, wd);
   vec2 ruv = clamp(suv + off, vec2(0.0015), vec2(0.9985));
   float zr = linearZ(texture(uSceneDepth, ruv).r);
   if (zr < vViewZ){ ruv = suv; zr = z0; }
@@ -1002,17 +1202,19 @@ void main(){
   vec3 behind = texture(uSceneColor, ruv).rgb;
   vec3 T = exp(-uAbsorb * min(path, 500.0));
   vec3 skyZen = sampleSky(vec3(0.0, 1.0, 0.0), 0.7);
-  vec3 inScat = uScatter * (uSunColor * 0.18 + skyZen * 0.85 + vec3(0.025, 0.065, 0.095));
+  // Entrained micro-bubbles under breaking surf brighten shallow water into luminous tropical turquoise!
+  vec3 bubbleTurq = vec3(0.08, 0.44, 0.46) * (surf.breaking * 0.65 + surfFoam * 0.45);
+  vec3 inScat = (uScatter + bubbleTurq) * (uSunColor * 0.20 + skyZen * 0.90 + vec3(0.03, 0.075, 0.11));
   vec3 refracted = behind * T + inScat * (vec3(1.0) - T);
 
-  vec3 foamLit = uFoamColor * (uSunColor*(0.24 + 0.65*sat(dot(N, uSunDir)))
-               + skyZen*0.95 + vec3(0.22, 0.12, 0.08));
+  // Warm sunset-lit frothy foam with self-relief shading
+  float foamRelief = 0.78 + 0.22 * fnFine;
+  vec3 foamLit = uFoamColor * foamRelief * (uSunColor * (0.28 + 0.72 * sat(dot(N, uSunDir)))
+               + skyZen * 0.95 + vec3(0.24, 0.15, 0.10));
 
   vec3 col;
 
-  /* ---- STRICT ABOVE-WATER vs UNDERWATER BRANCH (zero black crest bands or horizon dashes!) ---- */
   if (uUnderwater > 0.5){
-    // Underwater underside: luminous Snell's window + turquoise total internal reflection
     vec3 Nb = (facing < 0.0) ? -N : N;
     vec3 rr = refract(-V, Nb, 1.333);
     vec3 uwBase = vec3(0.03, 0.25, 0.31);
@@ -1020,28 +1222,26 @@ void main(){
       col = mix(uwBase, inScat * 1.4, 0.35);
     } else {
       vec3 skyThrough = sampleSky(normalize(rr), rough * 0.35);
-      // Warm sunlit turquoise glow inside Snell's window
       col = skyThrough * vec3(0.72, 1.02, 1.08) * 0.92 + vec3(0.06, 0.26, 0.30);
     }
     col = mix(col, foamLit * vec3(0.65, 0.95, 0.98), foam * 0.45);
   } else {
-    // Clamp grazing wave backfaces gently toward view ray so steep crests NEVER turn black!
     if (facing < 0.02){
       N = normalize(N - V * (facing - 0.02));
       facing = max(dot(V, N), 0.02);
     }
 
-    /* ---- Molten-amber translucent wave crest SSS (backlit by low orange sun!) ---- */
+    /* ---- Translucent molten-amber & emerald wave crest SSS ---- */
     vec3 rd = refract(-uSunDir, N, 1.0/1.333);
-    float fwdScatter = pow(sat(dot(V, -rd)), 2.8);
-    float crestHeight = sat(vDisp.y * 0.62 + 0.28);
+    float fwdScatter = pow(sat(dot(V, -rd)), 2.6);
+    float crestHeight = sat((vDisp.y + surf.height * 0.8) * 0.65 + 0.28);
     float grazingBack = sat(1.0 - dot(N, uSunDir));
     float sss = fwdScatter * crestHeight * (0.35 + 0.65*grazingBack);
-    float intoSun = pow(sat(dot(-V, uSunDir)), 1.8);
+    float intoSun = pow(sat(dot(-V, uSunDir)), 1.7);
     vec3 sssTint = mix(uSSSDeep, uSSSAmber, smoothstep(0.03, 0.55, intoSun));
-    vec3 sssCol = sssTint * (uSunColor * 0.68 + vec3(0.38, 0.16, 0.02)) * sss * uSSSStrength;
+    vec3 sssCol = sssTint * (uSunColor * 0.72 + vec3(0.36, 0.16, 0.03)) * sss * uSSSStrength;
 
-    /* ---- Reflections: 1-fetch mipmapped golden sky + clouds + localized SSR (<150m) ---- */
+    /* ---- Reflections: 1-fetch mipmapped sky+clouds + localized SSR (<150m) ---- */
     vec3 R = reflect(-V, N);
     if (R.y < 0.0) R = normalize(vec3(R.x, -R.y*0.42, R.z));
     vec3 refl = sampleSky(R, rough);
@@ -1068,8 +1268,8 @@ void main(){
       }
     }
 
-    /* ---- Concentrated Golden Sun Glitter Path (GGX) ---- */
-    float a  = max(rough, 0.022) + 0.006;
+    /* ---- Concentrated Molten-Gold Sun Glitter Path (GGX) ---- */
+    float a  = max(rough, 0.020) + 0.005;
     float a2 = a*a;
     vec3  H  = normalize(uSunDir + V);
     float nh = sat(dot(N, H));
@@ -1080,35 +1280,37 @@ void main(){
     float kk = a2*0.5;
     float G  = (nv/(nv*(1.0-kk)+kk))*(nl/(nl*(1.0-kk)+kk));
     float Fs = 0.02 + 0.98*pow(1.0 - sat(dot(H, V)), 5.0);
-    vec3 spec = min(uSunColor*(D*G*Fs)/(4.0*nv)*uGlitter, vec3(14.0));
+    vec3 spec = min(uSunColor*(D*G*Fs)/(4.0*nv)*uGlitter, vec3(18.0));
 
-    /* ---- Dielectric Fresnel composite ---- */
     float F = 0.02 + 0.98*pow(1.0 - sat(nv), 5.0);
-    F *= (1.0 - foam*0.85);
-    col = mix(refracted + sssCol, refl, F) + spec*(1.0 - foam*0.75);
+    F *= (1.0 - foam*0.86);
+    col = mix(refracted + sssCol, refl, F) + spec*(1.0 - foam*0.78);
     col = mix(col, foamLit, foam);
 
-    /* ---- Atmospheric horizon blend ---- */
+    // Feather ultra-thin shoreline water edge seamlessly into wet sand
+    float shoreBlend = smoothstep(0.0, 0.14, max(wd, 0.0));
+    col = mix(behind, col, max(shoreBlend, foam * 0.92));
+
     float f = 1.0 - exp(-dist*dist*uFogDensity*uFogDensity);
     vec3 horizSky = sampleSky(normalize(vec3(-V.x, max(-V.y, 0.004), -V.z)), 0.35);
     col = mix(col, horizSky, sat(f));
   }
 
-  oC = vec4(min(col, vec3(40.0)), 1.0);
+  oC = vec4(min(col, vec3(48.0)), 1.0);
 }`,
   });
   const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
   oceanMesh.frustumCulled = false;
 
-  /* ── Subtle Backlit Golden Spray Mist Particles (for Golden Wave shot) ─ */
+  /* ── Subtle Backlit Golden Spray Mist Particles ──────────────────────── */
   const SPRAY_COUNT = qualityPreset.sprayCount || 160;
   const sprayGeo = new THREE.BufferGeometry();
   const sprayPos = new Float32Array(SPRAY_COUNT * 3);
   const spraySeed = new Float32Array(SPRAY_COUNT * 3);
   for (let i = 0; i < SPRAY_COUNT; i++) {
-    sprayPos[i * 3 + 0] = (Math.random() - 0.5) * 44;
-    sprayPos[i * 3 + 1] = 0.25 + Math.random() * 1.3;
-    sprayPos[i * 3 + 2] = -10 - Math.random() * 44;
+    sprayPos[i * 3 + 0] = -12 + Math.random() * 44;
+    sprayPos[i * 3 + 1] = 0.25 + Math.random() * 1.45;
+    sprayPos[i * 3 + 2] = -6 - Math.random() * 52;
     spraySeed[i * 3 + 0] = Math.random() * 6.283;
     spraySeed[i * 3 + 1] = 0.5 + Math.random() * 1.0;
     spraySeed[i * 3 + 2] = 0.4 + Math.random() * 0.9;
@@ -1131,15 +1333,15 @@ uniform mat4 viewMatrix, projectionMatrix;
 uniform float uTime, uIntensity;
 out float vAlpha;
 void main(){
-  float life = fract(uTime * 0.26 * aSeed.y + aSeed.x * 0.159);
+  float life = fract(uTime * 0.28 * aSeed.y + aSeed.x * 0.159);
   vec3 p = position;
   p.x += sin(uTime * 0.32 + aSeed.x) * 2.2 + (life - 0.5) * 4.5;
-  p.y += sin(life * PI) * (0.85 + aSeed.z * 0.8);
+  p.y += sin(life * PI) * (0.95 + aSeed.z * 0.85);
   p.z += life * 3.8;
   vec4 mv = viewMatrix * vec4(p, 1.0);
   float dist = max(-mv.z, 1.0);
   gl_PointSize = clamp((32.0 / dist) * aSeed.z, 1.2, 7.5);
-  vAlpha = sin(life * PI) * uIntensity * smoothstep(55.0, 12.0, dist) * 0.36;
+  vAlpha = sin(life * PI) * uIntensity * smoothstep(65.0, 12.0, dist) * 0.42;
   gl_Position = projectionMatrix * mv;
 }`,
     fragmentShader: `${GL_HEAD}
@@ -1149,8 +1351,8 @@ void main(){
   vec2 c = gl_PointCoord - 0.5;
   float r = length(c);
   if (r > 0.5) discard;
-  float soft = pow(1.0 - r * 2.0, 2.4);
-  vec3 col = mix(vec3(1.0, 0.56, 0.16), vec3(1.0, 0.86, 0.58), soft);
+  float soft = pow(1.0 - r * 2.0, 2.3);
+  vec3 col = mix(vec3(1.0, 0.62, 0.20), vec3(1.0, 0.90, 0.66), soft);
   oC = vec4(col * soft * vAlpha, soft * vAlpha);
 }`,
   });
@@ -1159,18 +1361,7 @@ void main(){
 
   /* ── Scenes ──────────────────────────────────────────────────────────── */
   const sceneA = new THREE.Scene();
-  sceneA.add(skyMesh, seabedMesh);
-
-  const dirLight = new THREE.DirectionalLight(0xff8c36, 3.2);
-  dirLight.position.copy(sunDir).multiplyScalar(180);
-  sceneA.add(dirLight);
-
-  const rimLight = new THREE.DirectionalLight(0xffb25e, 0.95);
-  rimLight.position.set(sunDir.x * 80, 16, sunDir.z * 80);
-  sceneA.add(rimLight);
-
-  const hemiLight = new THREE.HemisphereLight(0x6e84ad, 0x0f2f3d, 0.92);
-  sceneA.add(hemiLight);
+  sceneA.add(skyMesh, seabedMesh, dirLight, rimLight, hemiLight);
 
   const sceneO = new THREE.Scene();
   sceneO.add(oceanMesh, sprayPoints);
@@ -1234,7 +1425,7 @@ void main(){
   s = s*s/(4.0*uKnee + 1e-4);
   oC = vec4(c*max(s, br - uThresh)/max(br, 1e-4), 1.0);
 }`,
-    { uTex: { value: null }, uTexel: { value: new THREE.Vector2() }, uThresh: { value: 1.75 }, uKnee: { value: 0.45 } }
+    { uTex: { value: null }, uTexel: { value: new THREE.Vector2() }, uThresh: { value: 1.55 }, uKnee: { value: 0.45 } }
   );
 
   const downPass = makePass(
@@ -1330,10 +1521,9 @@ void main(){
     float topFade = smoothstep(0.05, 0.95, vUv.y);
     col += vec3(0.24, 0.56, 0.52) * rays * topFade * 0.36;
   } else if (uSunVis > 0.01){
-    // Very subtle optical lens warmth when looking directly at the sun (zero fake starburst!)
     vec2 sd = vUv - uSunScreen;
-    float anamorphic = exp(-abs(sd.y) * 34.0) * exp(-abs(sd.x) * 3.8);
-    col += vec3(0.95, 0.38, 0.08) * anamorphic * 0.065 * uSunVis;
+    float anamorphic = exp(-abs(sd.y) * 32.0) * exp(-abs(sd.x) * 3.4);
+    col += vec3(1.05, 0.44, 0.10) * anamorphic * 0.075 * uSunVis;
   }
 
   col += texture(uBloom, dropUv).rgb * uBloomStr;
@@ -1341,31 +1531,21 @@ void main(){
   col = aces(max(col, vec3(0.0)));
 
   vec2 q = vUv - 0.5;
-  col *= 1.0 - uVignette * dot(q, q) * 1.15;
+  col *= 1.0 - uVignette * dot(q, q) * 1.1;
   col += (fract(sin(dot(vUv * vec2(1.0 + fract(uTime)), vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.0028;
   oC = vec4(toSRGB(max(col, vec3(0.0))), 1.0);
 }`,
     {
-      uScene: { value: null },
-      uBloom: { value: null },
-      uDepth: { value: null },
-      uTexel: { value: new THREE.Vector2() },
-      uSunScreen: { value: new THREE.Vector2(0.5, 0.5) },
-      uExposure: { value: P.exposure },
-      uBloomStr: { value: P.bloom },
-      uUnder: { value: 0 },
-      uUWDensity: { value: 0.072 },
-      uTime: { value: 0 },
-      uVignette: { value: 0.28 },
-      uDroplets: { value: 0 },
-      uSunVis: { value: 0 },
+      uScene: { value: null }, uBloom: { value: null }, uDepth: { value: null },
+      uTexel: { value: new THREE.Vector2() }, uSunScreen: { value: new THREE.Vector2(0.5, 0.5) },
+      uExposure: { value: P.exposure }, uBloomStr: { value: P.bloom },
+      uUnder: { value: 0 }, uUWDensity: { value: 0.072 }, uTime: { value: 0 },
+      uVignette: { value: 0.25 }, uDroplets: { value: 0 }, uSunVis: { value: 0 },
       uUWColor: { value: new THREE.Vector3(0.03, 0.24, 0.29) },
-      uNear: { value: camera.near },
-      uFar: { value: camera.far },
+      uNear: { value: camera.near }, uFar: { value: camera.far },
     }
   );
 
-  // Wire static FFT textures
   for (let c = 0; c < CASC; c++) {
     oceanU['uD' + c].value = resRT[c].textures[0];
     oceanU['uV' + c].value = resRT[c].textures[1];
@@ -1375,7 +1555,6 @@ void main(){
   seabedMat.uniforms.uDeriv1.value = resRT[1].textures[1];
   seabedMat.uniforms.uDeriv2.value = resRT[2].textures[1];
 
-  // Clear foam history
   renderer.setClearColor(0x000000, 1);
   for (let c = 0; c < CASC; c++) {
     for (let i = 0; i < 2; i++) {
@@ -1386,6 +1565,8 @@ void main(){
   renderer.setRenderTarget(null);
 
   let h0Dirty = true;
+  let skyDirty = true;
+
   function rebuildSpectrum() {
     const ang = (P.windDir * Math.PI) / 180;
     for (let c = 0; c < CASC; c++) {
@@ -1406,7 +1587,7 @@ void main(){
     h0Dirty = false;
   }
 
-  let simTime = 18.0;
+  let simTime = 24.0;
   let skyBakeCounter = 0;
   let wasUnderwater = false;
   let dropletStrength = 0.0;
@@ -1417,6 +1598,7 @@ void main(){
     skyBakePass.u.uTime.value = simTime;
     skyBakePass.u.uCloudAmount.value = P.cloudAmount;
     skyBakePass.to(skyRT);
+    skyDirty = false;
   }
 
   function simulate(dt) {
@@ -1473,22 +1655,21 @@ void main(){
     return probeResults;
   }
 
-  // Initial sky bake + 6 frames of foam history warmup
+  // Initial sky bake + 10 frames of foam warmup so rich frothy whitecaps appear from frame 1!
   bakeSky();
-  for (let i = 0; i < 6; i++) simulate(0.08);
+  for (let i = 0; i < 10; i++) simulate(0.10);
 
   function renderFrame(dt, { sprayIntensity = 0.0, activeShot = 'horizon' } = {}) {
     simulate(dt);
 
-    // Update slowly drifting volumetric clouds every 16 frames (imperceptible step, huge FPS win!)
     skyBakeCounter = (skyBakeCounter + 1) % 16;
-    if (skyBakeCounter === 0) bakeSky();
+    if (skyDirty || skyBakeCounter === 0) bakeSky();
 
     probePositions[0].set(camera.position.x, camera.position.z);
     if ((skyBakeCounter & 1) === 0) runProbes();
 
     const waterH = probeResults[0].h;
-    const underwater = camera.position.y < waterH - 0.03;
+    const underwater = camera.position.y < waterH - 0.03 && beachHeightAt(camera.position.x, camera.position.z) < 0.0;
 
     if (wasUnderwater && !underwater) {
       dropletStrength = 1.0;
@@ -1497,18 +1678,22 @@ void main(){
     dropletStrength = Math.max(0, dropletStrength - dt * 0.34);
 
     const targetExp = underwater ? P.exposure * 1.24 : P.exposure;
-    adaptedExposure += (targetExp - adaptedExposure) * Math.min(1, dt * 2.8);
+    adaptedExposure += (targetExp - adaptedExposure) * Math.min(1, dt * 3.0);
 
     updateSun();
     skyMat.uniforms.uCamPos.value.copy(camera.position);
     seabedMat.uniforms.uCamPos.value.copy(camera.position);
+    seabedMat.uniforms.uTime.value = simTime;
 
     oceanU.uCamPos.value.copy(camera.position);
     oceanU.uTime.value = simTime;
     oceanU.uUnderwater.value = underwater ? 1.0 : 0.0;
     oceanU.uSSR.value = P.ssr ? 1.0 : 0.0;
-    oceanU.uGlitter.value = activeShot === 'wave' ? P.glitter * 1.35 : P.glitter;
-    oceanU.uSSSStrength.value = activeShot === 'wave' ? P.sssStrength * 1.45 : P.sssStrength;
+    oceanU.uFoamAmount.value = P.foamAmount;
+    oceanU.uGlitter.value = activeShot === 'wave' ? P.glitter * 1.25 : P.glitter;
+    oceanU.uSSSStrength.value = activeShot === 'wave' ? P.sssStrength * 1.35 : P.sssStrength;
+    oceanU.uSurf.value.set(P.surfHeight, P.surfPeriod, P.surfBreaker, P.surfFoamGain);
+
     for (let c = 0; c < CASC; c++) {
       oceanU['uF' + c].value = foamRT[c][foamIdx].texture;
     }
@@ -1524,12 +1709,10 @@ void main(){
     finalPass.u.uSunScreen.value.set(sunWorldTmp.x * 0.5 + 0.5, sunWorldTmp.y * 0.5 + 0.5);
     finalPass.u.uSunVis.value = !underwater && sunOnScreen ? 1.0 : 0.0;
 
-    // 1. Render sceneA -> sceneRT
     renderer.setRenderTarget(sceneRT);
     renderer.clear(true, true, false);
     renderer.render(sceneA, camera);
 
-    // 2. Blit sceneRT -> mainRT, then draw ocean surface
     renderer.setRenderTarget(mainRT);
     blitPass.u.uColor.value = sceneRT.texture;
     blitPass.u.uDepth.value = sceneRT.depthTexture;
@@ -1540,7 +1723,6 @@ void main(){
     renderer.setRenderTarget(mainRT);
     renderer.render(sceneO, camera);
 
-    // 3. 5-level selective bloom
     brightPass.u.uTex.value = mainRT.texture;
     brightPass.u.uTexel.value.set(1 / RW, 1 / RH);
     brightPass.to(bloomRT[0]);
@@ -1555,7 +1737,6 @@ void main(){
       upPass.to(bloomRT[i - 1]);
     }
 
-    // 4. Final ACES + sRGB composite
     finalPass.u.uScene.value = mainRT.texture;
     finalPass.u.uBloom.value = bloomRT[0].texture;
     finalPass.u.uDepth.value = mainRT.depthTexture;
@@ -1582,18 +1763,35 @@ void main(){
     fftSize: N,
     allocTargets,
     renderFrame,
+    setParam(key, value) {
+      if (!(key in P)) return;
+      P[key] = value;
+      if (['windSpeed', 'windDir', 'fetch', 'amplitude', 'swell'].includes(key)) {
+        h0Dirty = true;
+      }
+      if (['sunElev', 'sunAzim', 'cloudAmount', 'sunPower'].includes(key)) {
+        updateSun();
+        skyDirty = true;
+      }
+    },
+    resetParams() {
+      Object.assign(P, DEFAULT_WORLD_PARAMS);
+      h0Dirty = true;
+      updateSun();
+      skyDirty = true;
+    },
     setSunMood(mood) {
       if (mood === 'deep') {
         P.sunElev = 2.6;
-        P.cloudAmount = 0.92;
-        P.exposure = 1.00;
+        P.cloudAmount = 0.88;
+        P.exposure = 1.02;
       } else {
-        P.sunElev = 4.8;
-        P.cloudAmount = 0.84;
-        P.exposure = 0.94;
+        P.sunElev = 5.2;
+        P.cloudAmount = 0.80;
+        P.exposure = 0.98;
       }
       updateSun();
-      bakeSky();
+      skyDirty = true;
     },
   };
 }

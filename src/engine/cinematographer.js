@@ -1,17 +1,18 @@
 import * as THREE from 'three';
 
 /**
- * Autonomous Nature-Documentary Cinematographer for mercelo. Living Ocean World
- * Built around the four essential luxury compositions + smooth underwater-to-surface rise:
- *  - Opening Rise : peaceful underwater sandy seabed -> waterline breach (lens droplets) -> golden sunset
- *  - 01 Sunset    : low orange sun, rich backlit clouds, concentrated molten-gold reflection path
- *  - 02 Wave      : low-angle telephoto skim across backlit translucent amber FFT swells & foam
- *  - 03 Flowers   : intimate overhead/low orbit over floating Plumeria & Lilies with gentle ripples
- *  - 04 Sailboat  : serene approach toward teak yacht & distant silhouetted seabirds
- *  - 05 Underwater: meditative drift above sunlit caustics sandy seabed (zero fish)
+ * Autonomous Nature-Documentary Cinematographer + Interactive Camera Controls (v3)
+ *  - Opening Rise : underwater sandy caustics -> waterline breach (lens droplets) -> golden sunset
+ *  - 01 Sunset    : blazing low sun, backlit clouds, rolling foam-crested swells, distant beach & yacht
+ *  - 02 Beach Top : high bird's-eye / drone top-down POV over curved golden beach, wet sand, palms & breaking surf!
+ *  - 03 Wave      : low-angle skim across rolling backlit swells & crashing surf foam
+ *  - 04 Flowers   : intimate golden-hour macro orbit around floating Plumeria blooms & SSR reflections
+ *  - 05 Sailboat  : serene approach toward teak yacht offshore against the sunset
+ *  - 06 Underwater: meditative turquoise drift above golden caustics sandy floor (zero fish)
+ *  + Live Camera Height slider offset & interactive pointer drag orbit!
  */
 
-const SHOT_CYCLE = ['horizon', 'wave', 'flowers', 'sailboat', 'horizon'];
+const SHOT_CYCLE = ['horizon', 'beach', 'wave', 'flowers', 'sailboat', 'horizon'];
 
 export function createCinematographer(camera, { getSailboatPos, getWaterHeight }) {
   const pos = new THREE.Vector3();
@@ -20,8 +21,8 @@ export function createCinematographer(camera, { getSailboatPos, getWaterHeight }
   const desiredTarget = new THREE.Vector3();
   const boatPos = new THREE.Vector3();
 
-  let mode = 'auto'; // 'auto' | 'horizon' | 'wave' | 'flowers' | 'sailboat' | 'underwater'
-  let riseProgress = 0; // 0..1 opening rise from underwater seabed to sunset horizon
+  let mode = 'auto';
+  let riseProgress = 0;
   let riseActive = true;
   let cycleIndex = 0;
   let shotElapsed = 0;
@@ -31,10 +32,14 @@ export function createCinematographer(camera, { getSailboatPos, getWaterHeight }
   let pointerY = 0;
   let smoothPx = 0;
   let smoothPy = 0;
+
+  // Interactive user drag orbit + camera height slider offset
+  let dragYaw = 0;
+  let dragPitch = 0;
+  let heightOffset = 0;
   let desiredFov = 46;
   let currentFov = 46;
 
-  // Initialize submerged looking up toward golden Snell's window
   pos.set(1.8, -2.1, 1.5);
   target.set(-1.5, 0.8, -14.0);
 
@@ -43,8 +48,25 @@ export function createCinematographer(camera, { getSailboatPos, getWaterHeight }
     pointerY = Math.max(-1, Math.min(1, ny));
   }
 
+  function addDrag(dx, dy) {
+    dragYaw = Math.max(-1.6, Math.min(1.6, dragYaw - dx * 0.0045));
+    dragPitch = Math.max(-0.85, Math.min(0.65, dragPitch - dy * 0.0038));
+  }
+
+  function setHeightOffset(val) {
+    heightOffset = Math.max(-4.0, Math.min(32.0, val));
+  }
+
+  function resetOffsets() {
+    dragYaw = 0;
+    dragPitch = 0;
+    heightOffset = 0;
+  }
+
   function setMode(nextMode, instant = false) {
     mode = nextMode;
+    dragYaw = 0;
+    dragPitch = 0;
     if (nextMode !== 'auto') {
       riseActive = false;
       riseProgress = 1;
@@ -68,6 +90,8 @@ export function createCinematographer(camera, { getSailboatPos, getWaterHeight }
     riseProgress = 0;
     cycleIndex = 0;
     shotElapsed = 0;
+    dragYaw = 0;
+    dragPitch = 0;
     pos.set(1.8, -2.1, 1.5);
     target.set(-1.5, 0.8, -14.0);
   }
@@ -84,45 +108,55 @@ export function createCinematographer(camera, { getSailboatPos, getWaterHeight }
     const fovPad = portrait ? 7 : 0;
 
     if (shot === 'rise') {
-      // Smooth 7.5-second cinema rise: underwater sandy cove -> waterline breach -> sunset horizon
       const t = riseProgress;
       const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
       outPos.set(
-        THREE.MathUtils.lerp(1.8, 0.0, ease) + Math.sin(time * 0.25) * 0.35,
-        THREE.MathUtils.lerp(-2.05, 4.6, Math.pow(ease, 1.15)),
-        THREE.MathUtils.lerp(1.5, 16.0, ease)
+        THREE.MathUtils.lerp(1.8, -2.0, ease) + Math.sin(time * 0.25) * 0.35,
+        THREE.MathUtils.lerp(-2.05, 5.2, Math.pow(ease, 1.15)),
+        THREE.MathUtils.lerp(1.5, 17.0, ease)
       );
       outTarget.set(
-        THREE.MathUtils.lerp(-1.5, -1.8, ease),
-        THREE.MathUtils.lerp(-0.4, 2.2, ease),
-        THREE.MathUtils.lerp(-14.0, -90.0, ease)
+        THREE.MathUtils.lerp(-1.5, -3.5, ease),
+        THREE.MathUtils.lerp(-0.4, 2.3, ease),
+        THREE.MathUtils.lerp(-14.0, -95.0, ease)
       );
       desiredFov = 48 + fovPad;
       return;
     }
 
     if (shot === 'horizon') {
-      // 01 — The Sunset: serene wide glide facing low amber sun, backlit clouds & golden path
-      const drift = Math.sin(time * 0.09) * 3.8;
-      outPos.set(drift, 4.6 + Math.sin(time * 0.16) * 0.35, 16.0 - Math.cos(time * 0.07) * 2.5);
-      outTarget.set(-2.5 + drift * 0.35, 2.1, -95.0);
+      // 01 — The Sunset: blazing low sun, rolling foam-crested swells, distant yacht & coastal cove
+      const drift = Math.sin(time * 0.08) * 3.4;
+      outPos.set(-2.5 + drift, 5.2 + Math.sin(time * 0.15) * 0.35, 17.0 - Math.cos(time * 0.07) * 2.5);
+      outTarget.set(-4.0 + drift * 0.35, 2.2, -98.0);
       desiredFov = 46 + fovPad;
       return;
     }
 
+    if (shot === 'beach') {
+      // 02 — Aerial Beach (Top-Down Drone POV!): high bird's-eye view over golden beach, palms,
+      // glistening wet swash sand, turquoise sandbar, and parallel breaking whitewater surf waves!
+      const glideZ = Math.sin(time * 0.08) * 14.0;
+      const alt = portrait ? 38.0 : 34.0;
+      outPos.set(11.0 + Math.cos(time * 0.07) * 3.0, alt, 14.0 + glideZ);
+      outTarget.set(22.0, 0.0, -28.0 + glideZ * 0.75);
+      desiredFov = 52 + fovPad;
+      return;
+    }
+
     if (shot === 'wave') {
-      // 02 — The Golden Wave: low-angle telephoto skim right above rolling backlit FFT swells
-      const glideX = -6.0 + Math.sin(time * 0.14) * 5.0;
-      const glideZ = -18.0 - Math.cos(time * 0.11) * 6.0;
+      // 03 — The Golden Wave: low-angle skim right beside breaking surf & backlit molten-amber swells
+      const glideX = 1.5 + Math.sin(time * 0.12) * 3.5;
+      const glideZ = -12.0 - Math.cos(time * 0.10) * 5.0;
       const waterH = getWaterHeight ? getWaterHeight() : 0;
-      outPos.set(glideX, Math.max(waterH + 1.15, 1.75), glideZ);
-      outTarget.set(glideX - 4.5, 0.95, glideZ - 48.0);
-      desiredFov = 38 + fovPad;
+      outPos.set(glideX, Math.max(waterH + 1.35, 2.15), glideZ);
+      outTarget.set(glideX - 2.0, 1.15, glideZ - 52.0);
+      desiredFov = 40 + fovPad;
       return;
     }
 
     if (shot === 'flowers') {
-      // 03 — The Flowers: intimate romantic golden-hour macro orbit across floating Plumeria blooms
+      // 04 — The Flowers: intimate golden-hour macro orbit over stemless floating Plumeria blooms
       const ang = Math.sin(time * 0.16) * 0.45;
       const r = portrait ? 3.2 : 2.55;
       const cx = -0.15;
@@ -139,22 +173,22 @@ export function createCinematographer(camera, { getSailboatPos, getWaterHeight }
     }
 
     if (shot === 'sailboat') {
-      // 04 — The Sailboat: peaceful golden-hour approach framing full teak hull + full mast tip
+      // 05 — The Sailboat: serene golden-hour approach offshore opposite the sunset beach
       getSailboatPos(boatPos);
-      const ang = 0.54 + Math.sin(time * 0.08) * 0.22;
+      const ang = -0.52 + Math.sin(time * 0.08) * 0.20;
       const dist = portrait ? 42.0 : 35.5;
       outPos.set(
         boatPos.x - Math.sin(ang) * dist,
         4.6 + Math.sin(time * 0.18) * 0.28,
         boatPos.z + Math.cos(ang) * dist
       );
-      outTarget.set(boatPos.x - 1.4, boatPos.y + 4.6, boatPos.z - 1.0);
+      outTarget.set(boatPos.x + 1.4, boatPos.y + 4.4, boatPos.z - 1.0);
       desiredFov = 44 + fovPad;
       return;
     }
 
     if (shot === 'underwater') {
-      // 05 — Underwater: meditative clear-water drift showing both sandy caustics & Snell's window
+      // 06 — Underwater: meditative clear-water drift above golden caustics sandy floor (zero fish)
       const driftX = Math.sin(time * 0.15) * 2.4;
       const driftZ = -2.5 + Math.cos(time * 0.12) * 2.0;
       outPos.set(driftX, -2.05 + Math.sin(time * 0.28) * 0.15, driftZ);
@@ -162,6 +196,8 @@ export function createCinematographer(camera, { getSailboatPos, getWaterHeight }
       desiredFov = 54 + fovPad;
     }
   }
+
+  const offsetVec = new THREE.Vector3();
 
   function update(time, dt) {
     if (riseActive) {
@@ -181,23 +217,41 @@ export function createCinematographer(camera, { getSailboatPos, getWaterHeight }
     const active = getActiveShot();
     computeShot(active, time, desiredPos, desiredTarget);
 
-    // Subtle, silky parallax from mouse / touch
+    // Apply live Camera Height slider offset (lets you soar up to top-down POV from any shot!)
+    if (active !== 'underwater' && active !== 'rise') {
+      desiredPos.y += heightOffset;
+    }
+
+    // Apply interactive pointer drag orbit cleanly around target
+    if (Math.abs(dragYaw) > 0.001 || Math.abs(dragPitch) > 0.001) {
+      offsetVec.subVectors(desiredPos, desiredTarget);
+      const r = offsetVec.length();
+      const baseYaw = Math.atan2(offsetVec.x, offsetVec.z);
+      const basePitch = Math.asin(Math.max(-0.98, Math.min(0.98, offsetVec.y / Math.max(r, 0.01))));
+      const nextYaw = baseYaw + dragYaw;
+      const nextPitch = Math.max(-0.15, Math.min(1.42, basePitch + dragPitch));
+      desiredPos.set(
+        desiredTarget.x + r * Math.cos(nextPitch) * Math.sin(nextYaw),
+        desiredTarget.y + r * Math.sin(nextPitch),
+        desiredTarget.z + r * Math.cos(nextPitch) * Math.cos(nextYaw)
+      );
+    }
+
     smoothPx += (pointerX - smoothPx) * Math.min(1, dt * 3.0);
     smoothPy += (pointerY - smoothPy) * Math.min(1, dt * 3.0);
-    const pxScale = active === 'flowers' ? 0.32 : 1.1;
+    const pxScale = active === 'flowers' ? 0.28 : active === 'beach' ? 1.8 : 0.95;
     desiredPos.x += smoothPx * pxScale;
-    desiredPos.y += smoothPy * (pxScale * 0.38);
+    desiredPos.y += smoothPy * (pxScale * 0.32);
 
-    // Prevent above-water shots from accidentally dipping under a large FFT crest
     if (active !== 'underwater' && active !== 'rise' && getWaterHeight) {
-      const minClear = getWaterHeight() + 0.85;
+      const minClear = getWaterHeight() + 0.9;
       if (desiredPos.y < minClear) desiredPos.y = minClear;
     }
 
-    const damp = active === 'rise' ? Math.min(1, dt * 2.6) : Math.min(1, dt * 1.45);
+    const damp = active === 'rise' ? Math.min(1, dt * 2.6) : Math.min(1, dt * 1.8);
     pos.lerp(desiredPos, damp);
     target.lerp(desiredTarget, damp);
-    currentFov += (desiredFov - currentFov) * Math.min(1, dt * 1.8);
+    currentFov += (desiredFov - currentFov) * Math.min(1, dt * 2.0);
 
     camera.fov = currentFov;
     camera.position.copy(pos);
@@ -208,13 +262,16 @@ export function createCinematographer(camera, { getSailboatPos, getWaterHeight }
     return {
       shot: active,
       mode,
-      sprayIntensity: active === 'wave' ? 0.95 : active === 'horizon' ? 0.25 : 0.0,
+      sprayIntensity: active === 'wave' ? 1.0 : active === 'beach' ? 0.55 : active === 'horizon' ? 0.32 : 0.0,
     };
   }
 
   return {
     setMode,
     setPointer,
+    addDrag,
+    setHeightOffset,
+    resetOffsets,
     replayRise,
     getActiveShot,
     update,

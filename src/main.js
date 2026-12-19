@@ -1,14 +1,15 @@
 import * as THREE from 'three';
 import { QUALITY_PRESETS, detectDefaultQuality } from './engine/quality.js';
-import { createAbyssalOceanEngine } from './ocean/abyssalEngine.js';
+import { createAbyssalOceanEngine, DEFAULT_WORLD_PARAMS } from './ocean/abyssalEngine.js';
 import { createFloatingFlowers } from './world/flowers.js';
 import { createSailboat } from './world/sailboat.js';
 import { createDistantSeabirds } from './world/wildlife.js';
+import { createBeachPalms } from './world/beachPalms.js';
 import { createCinematographer } from './engine/cinematographer.js';
 import { getAssetLoadStatus } from './engine/assetPipeline.js';
 
 /**
- * mercelo. — Living Ocean World (v2 — Real 3-Cascade GPU FFT)
+ * mercelo. — Living Ocean & Golden Beach World (v3 — Real 3-Cascade GPU FFT + Breaking Surf)
  * World-only standalone preview (zero subscription UI, zero optical glass).
  */
 
@@ -39,12 +40,12 @@ function createAmbientAudio() {
 
       const filter = ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.frequency.value = 340;
+      filter.frequency.value = 380;
 
       const lfo = ctx.createOscillator();
-      lfo.frequency.value = 0.11;
+      lfo.frequency.value = 0.13;
       const lfoGain = ctx.createGain();
-      lfoGain.gain.value = 140;
+      lfoGain.gain.value = 170;
       lfo.connect(lfoGain).connect(filter.frequency);
       lfo.start();
 
@@ -55,7 +56,7 @@ function createAmbientAudio() {
     }
     if (ctx.state === 'suspended') ctx.resume();
     running = !running;
-    gain.gain.setTargetAtTime(running ? 0.16 : 0.0, ctx.currentTime, 0.35);
+    gain.gain.setTargetAtTime(running ? 0.18 : 0.0, ctx.currentTime, 0.35);
     return running;
   }
 
@@ -92,7 +93,7 @@ function boot() {
     36000
   );
 
-  // Poly Haven CC0 Coastal Sand PBR for clear shallow seabed & refracted FFT caustics
+  // Poly Haven CC0 Coastal Sand PBR for golden beach + shallow seabed caustics
   const texLoader = new THREE.TextureLoader();
   const sandDiffuseTex = texLoader.load('./assets/coast_sand_diff.jpg');
   sandDiffuseTex.wrapS = sandDiffuseTex.wrapT = THREE.RepeatWrapping;
@@ -113,10 +114,12 @@ function boot() {
   const flowers = createFloatingFlowers(engine);
   const sailboat = createSailboat(engine);
   const seabirds = createDistantSeabirds();
+  const beachPalms = createBeachPalms();
 
   engine.sceneA.add(flowers.group);
   engine.sceneA.add(sailboat.root);
   engine.sceneA.add(seabirds.group);
+  engine.sceneA.add(beachPalms.group);
 
   let latestWaterH = 0;
   const director = createCinematographer(camera, {
@@ -124,44 +127,134 @@ function boot() {
     getWaterHeight: () => latestWaterH,
   });
 
-  // URL parameter shortcuts (?shot=horizon|wave|flowers|sailboat|underwater, ?sky=deep, ?hud=0)
+  const VALID_SHOTS = ['horizon', 'beach', 'wave', 'flowers', 'sailboat', 'underwater'];
   const initialShot = qs.get('shot');
-  if (initialShot && ['horizon', 'wave', 'flowers', 'sailboat', 'underwater'].includes(initialShot)) {
+  let currentUiShot = 'auto';
+  if (initialShot && VALID_SHOTS.includes(initialShot)) {
+    currentUiShot = initialShot;
     director.setMode(initialShot, true);
   }
   let skyMood = qs.get('sky') === 'deep' ? 'deep' : 'golden';
   engine.setSunMood(skyMood);
 
-  // HUD wiring
+  // HUD elements
   const statusPill = document.getElementById('status-pill');
   const hudRoot = document.getElementById('world-hud');
   const shotButtons = [...document.querySelectorAll('[data-shot]')];
   const qualityButtons = [...document.querySelectorAll('[data-quality]')];
+  const slidersBtn = document.getElementById('btn-sliders');
+  const closeSlidersBtn = document.getElementById('btn-close-sliders');
+  const resetBtn = document.getElementById('btn-reset');
+  const sliderPanel = document.getElementById('slider-panel');
+  const sliderList = document.getElementById('slider-list');
   const skyBtn = document.getElementById('btn-sky');
   const audioBtn = document.getElementById('btn-audio');
   const riseBtn = document.getElementById('btn-rise');
   const hideHudBtn = document.getElementById('btn-hud');
 
-  function syncHudActive() {
-    const active = initialShot ? director.getActiveShot() : null;
-    shotButtons.forEach((b) => {
-      const m = b.dataset.shot;
-      b.classList.toggle('active', m === (director.getActiveShot() === 'rise' ? 'auto' : active || currentUiShot));
+  function syncHudButtons() {
+    shotButtons.forEach((b) => b.classList.toggle('active', b.dataset.shot === currentUiShot));
+    qualityButtons.forEach((b) => b.classList.toggle('active', b.dataset.quality === qualityKey));
+    if (skyBtn) skyBtn.textContent = skyMood === 'deep' ? 'Sun: Deep Amber' : 'Sun: Golden Hour';
+  }
+  syncHudButtons();
+
+  // Build interactive live sliders ("slide everything")
+  const SLIDER_SPECS = [
+    { key: 'sunElev',      label: 'Sun Elevation',  min: 1.0,   max: 28.0,  step: 0.2,  unit: '°',    digits: 1 },
+    { key: 'sunAzim',      label: 'Sun Direction',  min: 215,   max: 315,   step: 1,    unit: '°',    digits: 0 },
+    { key: 'amplitude',    label: 'Wave Height',    min: 0.4,   max: 2.2,   step: 0.05, unit: '×',    digits: 2 },
+    { key: 'choppiness',   label: 'Wave Sharpness', min: 0.5,   max: 2.1,   step: 0.05, unit: '',     digits: 2 },
+    { key: 'windSpeed',    label: 'Wind Speed',     min: 4.0,   max: 20.0,  step: 0.5,  unit: ' m/s', digits: 1 },
+    { key: 'surfHeight',   label: 'Beach Surf',     min: 0.0,   max: 2.2,   step: 0.05, unit: ' m',   digits: 2 },
+    { key: 'foamAmount',   label: 'Foam Amount',    min: 0.0,   max: 2.6,   step: 0.05, unit: '×',    digits: 2 },
+    { key: 'cloudAmount',  label: 'Cloud Cover',    min: 0.0,   max: 1.0,   step: 0.02, unit: '',     digits: 2 },
+    { key: 'glitter',      label: 'Sun Glitter',    min: 0.2,   max: 2.6,   step: 0.05, unit: '×',    digits: 2 },
+    { key: 'exposure',     label: 'Exposure',       min: 0.6,   max: 1.5,   step: 0.02, unit: '',     digits: 2 },
+    { key: 'cameraHeight', label: 'Camera Height',  min: -4.0,  max: 30.0,  step: 0.5,  unit: ' m',   digits: 1 },
+  ];
+
+  const sliderRefs = [];
+  let camHeightVal = 0;
+
+  if (sliderList) {
+    SLIDER_SPECS.forEach((spec) => {
+      const row = document.createElement('div');
+      row.className = 'slider-row';
+      const head = document.createElement('div');
+      head.className = 'slider-head';
+      const lbl = document.createElement('span');
+      lbl.textContent = spec.label;
+      const valSpan = document.createElement('span');
+      valSpan.className = 'slider-val';
+      head.append(lbl, valSpan);
+
+      const input = document.createElement('input');
+      input.type = 'range';
+      input.min = String(spec.min);
+      input.max = String(spec.max);
+      input.step = String(spec.step);
+
+      const readInitial = () => (spec.key === 'cameraHeight' ? camHeightVal : engine.params[spec.key]);
+      const syncText = (v) => {
+        valSpan.textContent = `${Number(v).toFixed(spec.digits)}${spec.unit}`;
+      };
+
+      const v0 = readInitial();
+      input.value = String(v0);
+      syncText(v0);
+
+      input.addEventListener('input', () => {
+        const v = parseFloat(input.value);
+        syncText(v);
+        if (spec.key === 'cameraHeight') {
+          camHeightVal = v;
+          director.setHeightOffset(v);
+        } else {
+          engine.setParam(spec.key, v);
+        }
+      });
+
+      sliderRefs.push({ spec, input, syncText, readInitial });
+      row.append(head, input);
+      sliderList.appendChild(row);
     });
-    qualityButtons.forEach((b) => {
-      b.classList.toggle('active', b.dataset.quality === qualityKey);
-    });
-    if (skyBtn) {
-      skyBtn.textContent = skyMood === 'deep' ? 'Sun: Deep Amber' : 'Sun: Golden Hour';
-    }
   }
 
-  let currentUiShot = initialShot || 'auto';
+  function refreshAllSliders() {
+    sliderRefs.forEach(({ input, syncText, readInitial }) => {
+      const v = readInitial();
+      input.value = String(v);
+      syncText(v);
+    });
+  }
+
+  function toggleSliders(forceOpen) {
+    if (!sliderPanel) return;
+    const isClosed = sliderPanel.classList.contains('closed');
+    const open = forceOpen !== undefined ? forceOpen : isClosed;
+    sliderPanel.classList.toggle('closed', !open);
+    if (slidersBtn) slidersBtn.classList.toggle('active', open);
+  }
+
+  if (slidersBtn) slidersBtn.addEventListener('click', () => toggleSliders());
+  if (closeSlidersBtn) closeSlidersBtn.addEventListener('click', () => toggleSliders(false));
+  if (qs.get('sliders') === '1') toggleSliders(true);
+
+  if (resetBtn) {
+    resetBtn.addEventListener('click', () => {
+      engine.resetParams();
+      camHeightVal = 0;
+      director.resetOffsets();
+      refreshAllSliders();
+    });
+  }
+
   shotButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
       currentUiShot = btn.dataset.shot;
       director.setMode(currentUiShot, false);
-      shotButtons.forEach((b) => b.classList.toggle('active', b.dataset.shot === currentUiShot));
+      syncHudButtons();
     });
   });
 
@@ -180,7 +273,8 @@ function boot() {
     skyBtn.addEventListener('click', () => {
       skyMood = skyMood === 'golden' ? 'deep' : 'golden';
       engine.setSunMood(skyMood);
-      skyBtn.textContent = skyMood === 'deep' ? 'Sun: Deep Amber' : 'Sun: Golden Hour';
+      syncHudButtons();
+      refreshAllSliders();
     });
   }
 
@@ -195,8 +289,10 @@ function boot() {
   if (riseBtn) {
     riseBtn.addEventListener('click', () => {
       currentUiShot = 'auto';
+      camHeightVal = 0;
       director.replayRise();
-      shotButtons.forEach((b) => b.classList.toggle('active', b.dataset.shot === 'auto'));
+      syncHudButtons();
+      refreshAllSliders();
     });
   }
 
@@ -210,26 +306,42 @@ function boot() {
     hudRoot.classList.add('hud-hidden');
   }
 
-  syncHudActive();
-
-  // Gentle mouse/touch parallax
+  // Interactive pointer drag orbit + gentle hover parallax on canvas
+  let dragging = false;
+  let lastX = 0;
+  let lastY = 0;
+  canvas.addEventListener('pointerdown', (e) => {
+    dragging = true;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+  canvas.addEventListener('pointerup', (e) => {
+    dragging = false;
+    try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+  });
+  canvas.addEventListener('pointercancel', () => { dragging = false; });
   window.addEventListener('pointermove', (e) => {
-    const nx = (e.clientX / Math.max(window.innerWidth, 1)) * 2 - 1;
-    const ny = -((e.clientY / Math.max(window.innerHeight, 1)) * 2 - 1);
-    director.setPointer(nx, ny);
+    if (dragging) {
+      director.addDrag(e.clientX - lastX, e.clientY - lastY);
+      lastX = e.clientX;
+      lastY = e.clientY;
+    } else {
+      const nx = (e.clientX / Math.max(window.innerWidth, 1)) * 2 - 1;
+      const ny = -((e.clientY / Math.max(window.innerHeight, 1)) * 2 - 1);
+      director.setPointer(nx, ny);
+    }
   });
 
   window.addEventListener('resize', () => {
     engine.allocTargets(window.innerWidth, window.innerHeight);
   });
 
-  // Pause rendering when browser tab is inactive
   let tabHidden = document.hidden;
   document.addEventListener('visibilitychange', () => {
     tabHidden = document.hidden;
   });
 
-  // FPS & frame-time measurement
   let lastNow = performance.now();
   let fpsAccum = 0;
   let fpsFrames = 0;
@@ -249,13 +361,12 @@ function boot() {
     const dt = Math.min(0.05, Math.max(0.001, rawDt));
     elapsed += dt;
 
-    // Update world objects & camera
     flowers.update(elapsed, dt);
     sailboat.update(elapsed, dt);
     seabirds.update(elapsed, dt);
+    beachPalms.update(elapsed);
     const camInfo = director.update(elapsed, dt);
 
-    // Execute real 3-cascade GPU FFT ocean + refraction + SSR + ACES post-process
     const frame = engine.renderFrame(dt, {
       sprayIntensity: camInfo.sprayIntensity,
       activeShot: camInfo.shot,
@@ -278,7 +389,6 @@ function boot() {
     }
   }
 
-  // Inspection hook for automated testing & benchmarking
   window.__world = {
     getAssetStatus: getAssetLoadStatus,
     getMetrics: () => ({
@@ -292,12 +402,14 @@ function boot() {
     setShot: (s) => {
       currentUiShot = s;
       director.setMode(s, true);
-      shotButtons.forEach((b) => b.classList.toggle('active', b.dataset.shot === s));
+      syncHudButtons();
     },
-    setSunMood: (m) => {
-      skyMood = m;
-      engine.setSunMood(m);
+    toggleSliders,
+    setParam: (k, v) => {
+      engine.setParam(k, v);
+      refreshAllSliders();
     },
+    defaults: DEFAULT_WORLD_PARAMS,
   };
 
   requestAnimationFrame(tick);

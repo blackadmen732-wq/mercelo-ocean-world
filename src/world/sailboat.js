@@ -45,9 +45,9 @@ export function createSailboat(engine) {
     .catch((err) => console.warn('yacht.glb load warning:', err));
 
   const state = {
-    x: 24.0,
+    x: -22.0,
     z: -74.0,
-    heading: -0.78,
+    heading: 0.72,
     smoothY: 0.35,
     smoothPitch: 0,
     smoothRoll: 0,
@@ -71,7 +71,7 @@ export function createSailboat(engine) {
     const hBow = engine.probeResults[2].h;
     const hStbd = engine.probeResults[3].h;
 
-    const targetY = (hCenter * 0.5 + hBow * 0.25 + hStbd * 0.25) + 0.72;
+    const targetY = (hCenter * 0.5 + hBow * 0.25 + hStbd * 0.25) - 0.12;
     const targetPitch = Math.max(-0.20, Math.min(0.20, Math.atan2(hBow - hCenter, 4.5) * 0.6));
     const targetRoll = Math.max(-0.22, Math.min(0.22, Math.atan2(hCenter - hStbd, 2.2) * 0.6 + 0.04));
 

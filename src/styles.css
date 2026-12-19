@@ -21,6 +21,12 @@ body {
   width: 100vw;
   height: 100vh;
   display: block;
+  cursor: grab;
+  touch-action: none;
+}
+
+#ocean-canvas:active {
+  cursor: grabbing;
 }
 
 #world-hud {
@@ -36,9 +42,11 @@ body {
 
 #world-hud.hud-hidden .hud-bottom,
 #world-hud.hud-hidden #status-pill,
+#world-hud.hud-hidden #btn-sliders,
 #world-hud.hud-hidden #btn-sky,
 #world-hud.hud-hidden #btn-audio,
-#world-hud.hud-hidden #btn-rise {
+#world-hud.hud-hidden #btn-rise,
+#world-hud.hud-hidden #slider-panel {
   opacity: 0;
   pointer-events: none;
 }
@@ -107,6 +115,7 @@ body {
 .hud-actions {
   gap: 4px;
   padding: 5px 8px;
+  flex-wrap: wrap;
 }
 
 .dock-sep {
@@ -140,4 +149,99 @@ body {
   border-color: rgba(255, 200, 128, 0.56);
   color: #fff5e4;
   font-weight: 600;
+}
+
+/* Collapsible Live Tuning Sliders Drawer */
+.slider-panel {
+  pointer-events: auto;
+  position: fixed;
+  top: 62px;
+  right: 16px;
+  width: min(290px, calc(100vw - 32px));
+  max-height: calc(100vh - 144px);
+  overflow-y: auto;
+  background: rgba(8, 15, 24, 0.84);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 214, 162, 0.25);
+  border-radius: 16px;
+  padding: 12px 14px;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.48);
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+
+.slider-panel.closed {
+  opacity: 0;
+  transform: translateX(18px);
+  pointer-events: none;
+}
+
+.panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: #ffd394;
+  margin-bottom: 4px;
+}
+
+.panel-header-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.mini-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 214, 162, 0.28);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f3f7fb;
+  font: inherit;
+  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+  padding: 3px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.mini-btn:hover {
+  background: rgba(255, 196, 120, 0.22);
+}
+
+.panel-hint {
+  font-size: 0.68rem;
+  color: rgba(226, 236, 246, 0.65);
+  margin-bottom: 10px;
+}
+
+.slider-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.slider-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.72rem;
+  color: rgba(236, 244, 250, 0.88);
+  font-variant-numeric: tabular-nums;
+}
+
+.slider-head .slider-val {
+  color: #ffd59a;
+  font-weight: 600;
+}
+
+.slider-row input[type='range'] {
+  width: 100%;
+  height: 4px;
+  accent-color: #f59c42;
+  cursor: pointer;
 }
