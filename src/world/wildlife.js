@@ -29,7 +29,7 @@ export function createDistantSeabirds() {
     slots.push(slot);
   }
 
-  loadCachedGLTF('./assets/models/seagull.glb', { deferMs: 300 })
+  loadCachedGLTF('./assets/models/seagull.glb', { section: 'birds' })
     .then((gltf) => {
       slots.forEach((slot, idx) => {
         const { root, animations } = instantiateNormalized(gltf, {

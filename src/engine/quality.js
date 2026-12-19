@@ -16,6 +16,7 @@ export const QUALITY_PRESETS = {
     fastSky: false,
     scale: 1.1,
     sprayCount: 180,
+    sandRes: 1024,
   },
   balanced: {
     key: 'balanced',
@@ -28,6 +29,7 @@ export const QUALITY_PRESETS = {
     fastSky: false,
     scale: 1.0,
     sprayCount: 120,
+    sandRes: 1024,
   },
   lightweight: {
     key: 'lightweight',
@@ -40,6 +42,7 @@ export const QUALITY_PRESETS = {
     fastSky: true,
     scale: 0.85,
     sprayCount: 60,
+    sandRes: 512,
   },
 };
 
