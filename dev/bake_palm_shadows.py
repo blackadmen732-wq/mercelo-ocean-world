@@ -117,12 +117,13 @@ for o in bpy.context.selected_objects:
     proto.objects.link(o)
 for k, m in enumerate(xforms):
     M = Matrix([m[0:4], m[4:8], m[8:12], m[12:16]]).transposed()  # three.js is column-major
-    inst = bpy.data.objects.new(f'palm_{k}', None)
-    inst.instance_type = 'COLLECTION'
-    inst.instance_collection = proto
     # the importer already applied C to the model, so its world placement is C * M * C^-1
-    inst.matrix_world = C @ M @ C.inverted()
-    scene.collection.objects.link(inst)
+    W = C @ M @ C.inverted()
+    for o in proto.objects:
+        c = o.copy()  # real objects sharing the mesh data (collection instances were not seen by the bake)
+        c.parent = None
+        c.matrix_world = W @ o.matrix_world
+        scene.collection.objects.link(c)
 print('PALMS', len(xforms), 'roots', len(roots))
 
 bpy.context.view_layer.objects.active = terrain
