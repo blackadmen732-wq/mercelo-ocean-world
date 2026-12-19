@@ -1,0 +1,176 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #062130;
+  color: #f7f9fb;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+#ocean-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  display: block;
+}
+
+.hud-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 16px 20px;
+  pointer-events: none;
+  transition: opacity 0.35s ease;
+}
+
+body.hud-hidden .hud-wrap {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.hud-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.hud-badge,
+.hud-dock {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  background: rgba(8, 17, 26, 0.72);
+  border: 1px solid rgba(255, 224, 184, 0.24);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.34);
+  font-size: 0.78rem;
+  color: #eef4f8;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-badge .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #ffe2a4, #f09036);
+  box-shadow: 0 0 10px rgba(255, 198, 110, 0.85);
+}
+
+.hud-badge .sep {
+  opacity: 0.45;
+}
+
+#fps-badge {
+  color: #8ee6f2;
+  font-weight: 600;
+}
+
+#renderer-badge {
+  color: #ffd79a;
+  font-weight: 600;
+}
+
+.hud-top-actions {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: rgba(8, 17, 26, 0.72);
+  border: 1px solid rgba(255, 224, 184, 0.22);
+}
+
+.hud-dock {
+  align-self: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  padding: 6px 10px;
+  max-width: calc(100vw - 24px);
+  border-radius: 22px;
+}
+
+.hud-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 3px;
+}
+
+.dock-sep {
+  width: 1px;
+  height: 16px;
+  background: rgba(255, 255, 255, 0.2);
+  margin: 0 4px;
+}
+
+.hud-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(242, 247, 252, 0.88);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 500;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.hud-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.hud-btn.active {
+  background: rgba(255, 206, 140, 0.24);
+  border-color: rgba(255, 212, 148, 0.56);
+  color: #fff6e6;
+  font-weight: 600;
+}
+
+.hud-restore {
+  position: fixed;
+  bottom: 16px;
+  right: 18px;
+  z-index: 3;
+  appearance: none;
+  border: 1px solid rgba(255, 224, 184, 0.28);
+  background: rgba(8, 17, 26, 0.72);
+  color: #eef4f8;
+  font: inherit;
+  font-size: 0.75rem;
+  padding: 7px 13px;
+  border-radius: 999px;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+}
+
+body.hud-hidden .hud-restore {
+  opacity: 0.85;
+  pointer-events: auto;
+}
+
+body.hud-hidden .hud-restore:hover {
+  opacity: 1;
+}
