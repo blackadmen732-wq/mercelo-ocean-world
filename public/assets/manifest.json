@@ -1,119 +1,50 @@
 {
-  "version": "1.0.0",
-  "description": "Tracked commercial-use 3D models, PBR textures, and HDRI assets for mercelo. Living Ocean World",
+  "project": "mercelo. Living Ocean World (Background Preview v2 — Real GPU FFT)",
+  "updated": "2026-12-19",
+  "engineCredits": [
+    {
+      "name": "ABYSSAL — Spectral FFT Ocean",
+      "author": "squall01337",
+      "source": "https://github.com/squall01337/abyssal-ocean",
+      "license": "MIT",
+      "role": "3-cascade Cooley-Tukey GPU WebGL2 FFT (JONSWAP + TMA + Donelan-Banner), Jacobian persistent foam, refracted seabed caustics, underwater Snell's window, SSR"
+    }
+  ],
   "assets": [
     {
-      "id": "sunset_puresky_2k",
-      "category": "hdri",
-      "path": "/assets/sunset_puresky_2k.hdr",
-      "source": "Poly Haven",
-      "title": "Kloppenheim 06 (Pure Sky)",
-      "license": "CC0 1.0",
-      "commercialUse": true,
-      "url": "https://polyhaven.com/a/kloppenheim_06_puresky"
-    },
-    {
-      "id": "golden_sunset_2k",
-      "category": "hdri",
-      "path": "/assets/golden_sunset_2k.hdr",
-      "source": "Poly Haven",
-      "title": "Industrial Sunset 02 (Pure Sky)",
-      "license": "CC0 1.0",
-      "commercialUse": true,
-      "url": "https://polyhaven.com/a/industrial_sunset_02_puresky"
-    },
-    {
-      "id": "coast_sand_01",
-      "category": "pbr-texture",
-      "path": "/assets/coast_sand_diff.jpg",
-      "normalPath": "/assets/coast_sand_nor.jpg",
-      "source": "Poly Haven",
-      "title": "Coast Sand 01",
-      "license": "CC0 1.0",
-      "commercialUse": true,
-      "url": "https://polyhaven.com/a/coast_sand_01"
-    },
-    {
-      "id": "coast_rocks_01",
-      "category": "seabed-model",
-      "path": "/assets/models/coast_rocks_01.glb",
-      "source": "Poly Haven",
-      "title": "Coast Rocks 01",
-      "license": "CC0 1.0",
-      "commercialUse": true,
-      "url": "https://polyhaven.com/a/coast_rocks_01"
-    },
-    {
-      "id": "seagull",
-      "category": "wildlife-bird",
-      "path": "/assets/models/seagull.glb",
+      "id": "plumeria",
+      "path": "./assets/models/plumeria.glb",
       "source": "Sketchfab",
-      "uid": "dc42ffc81c86480e9e7f7752fa134174",
-      "title": "Seagull (Animated)",
-      "author": "Dayvable",
+      "uid": "3ac90668b9714936bbb5e201f26158af",
+      "title": "Tropical Hawaiian Champak Plumeria Flower (116 KB Draco + WebP)",
       "license": "CC-BY 4.0",
-      "commercialUse": true,
-      "url": "https://sketchfab.com/3d-models/dc42ffc81c86480e9e7f7752fa134174"
+      "commercialUse": true
     },
     {
       "id": "yacht",
-      "category": "hero-sailboat",
-      "path": "/assets/models/yacht.glb",
+      "path": "./assets/models/yacht.glb",
       "source": "Sketchfab",
       "uid": "ae42c1609c25412cbfe40baf9728d987",
-      "title": "Yacht (Teak Sailing Yacht)",
-      "author": "MesXwi",
+      "title": "Sailing Yacht (662 KB Simplified + Draco + WebP)",
       "license": "CC-BY 4.0",
-      "commercialUse": true,
-      "url": "https://sketchfab.com/3d-models/ae42c1609c25412cbfe40baf9728d987"
+      "commercialUse": true
     },
     {
-      "id": "plumeria",
-      "category": "flora-surface",
-      "path": "/assets/models/plumeria.glb",
+      "id": "seagull",
+      "path": "./assets/models/seagull.glb",
       "source": "Sketchfab",
-      "uid": "3ac90668b9714936bbb5e201f26158af",
-      "title": "Tropical Hawaiian Champak Plumeria Flower",
-      "author": "metabrains.ai",
+      "uid": "dc42ffc8",
+      "title": "Animated Coastal Seagull (84 KB Draco + WebP)",
       "license": "CC-BY 4.0",
-      "commercialUse": true,
-      "url": "https://sketchfab.com/3d-models/3ac90668b9714936bbb5e201f26158af"
+      "commercialUse": true
     },
     {
-      "id": "lilies",
-      "category": "flora-surface",
-      "path": "/assets/models/lilies.glb",
-      "source": "Sketchfab",
-      "uid": "45755df496804cb7a36f6f32305b57a7",
-      "title": "Lilies",
-      "author": "sligocreatures",
-      "license": "CC-BY 4.0",
-      "commercialUse": true,
-      "url": "https://sketchfab.com/3d-models/45755df496804cb7a36f6f32305b57a7"
-    },
-    {
-      "id": "fish_school",
-      "category": "wildlife-fish",
-      "path": "/assets/models/fish_school.glb",
-      "source": "Sketchfab",
-      "uid": "62ccf83b35c744d7b5ffb7be80d4ea99",
-      "title": "Animated Swimming Tropical Fish School Loop",
-      "author": "LasquetiSpice",
-      "license": "CC-BY 4.0",
-      "commercialUse": true,
-      "url": "https://sketchfab.com/3d-models/62ccf83b35c744d7b5ffb7be80d4ea99"
-    },
-    {
-      "id": "coral",
-      "category": "underwater-flora",
-      "path": "/assets/models/coral.glb",
-      "source": "Sketchfab",
-      "uid": "bd879158d2c9496fa40eb9a8fd8e75f8",
-      "title": "Coral Piece",
-      "author": "Sharon Kunne",
-      "license": "CC-BY 4.0",
-      "commercialUse": true,
-      "url": "https://sketchfab.com/3d-models/bd879158d2c9496fa40eb9a8fd8e75f8"
+      "id": "coast_sand",
+      "path": "./assets/coast_sand_diff.jpg",
+      "source": "Poly Haven",
+      "title": "Coast Sand 01 (Diffuse + Normal PBR)",
+      "license": "CC0 1.0",
+      "commercialUse": true
     }
   ]
 }

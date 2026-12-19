@@ -1,90 +1,50 @@
 /**
- * Adaptive 3-tier quality system for mercelo. ocean experience:
- * - cinematic:  high-end desktops & modern laptops (60 FPS target)
- * - balanced:   everyday laptops & mid-range phones (45-60 FPS target)
- * - lightweight: older phones & Chromebooks (stable 30+ FPS target)
- *
- * All three preserve the exact same artistic palette, optical glass clarity,
- * and camera choreography.
+ * Three real GPU FFT quality tiers preserving identical golden-hour artistry:
+ *  - cinematic   : 512x512 3-cascade GPU FFT, SSR reflections, 1.25x supersample
+ *  - balanced    : 256x256 3-cascade GPU FFT, SSR reflections, 1.0x native resolution
+ *  - lightweight : 128x128 3-cascade GPU FFT, fast sky reflections, 1.0x resolution
  */
-
 export const QUALITY_PRESETS = {
   cinematic: {
-    id: 'cinematic',
+    key: 'cinematic',
     label: 'Cinematic',
-    maxDpr: 1.75,
-    oceanSegments: 220,
-    waveCount: 12,
-    microRippleOctaves: 4,
-    cloudSteps: 3,
-    bloom: true,
-    bloomStrength: 0.34,
-    glassChromatic: 0.0042,
-    glassRefraction: 1.0,
-    flowerCount: 11,
-    petalCount: 110,
-    bubbleCount: 280,
-    sprayCount: 260,
-    seabirdCount: 14,
-    waterbirdCount: 4,
-    godRayCount: 18,
-    causticDetail: 1.0,
-    foamDetail: 1.0,
+    fftSize: 512,
+    rings: 240,
+    segs: 360,
+    ssr: true,
+    scale: 1.15,
+    sprayCount: 200,
   },
   balanced: {
-    id: 'balanced',
+    key: 'balanced',
     label: 'Balanced',
-    maxDpr: 1.35,
-    oceanSegments: 148,
-    waveCount: 9,
-    microRippleOctaves: 3,
-    cloudSteps: 2,
-    bloom: true,
-    bloomStrength: 0.28,
-    glassChromatic: 0.0028,
-    glassRefraction: 0.85,
-    flowerCount: 8,
-    petalCount: 65,
-    bubbleCount: 160,
+    fftSize: 256,
+    rings: 180,
+    segs: 260,
+    ssr: true,
+    scale: 1.0,
     sprayCount: 140,
-    seabirdCount: 9,
-    waterbirdCount: 3,
-    godRayCount: 12,
-    causticDetail: 0.85,
-    foamDetail: 0.85,
   },
   lightweight: {
-    id: 'lightweight',
+    key: 'lightweight',
     label: 'Lightweight',
-    maxDpr: 1.0,
-    oceanSegments: 92,
-    waveCount: 6,
-    microRippleOctaves: 2,
-    cloudSteps: 1,
-    bloom: false,
-    bloomStrength: 0.0,
-    glassChromatic: 0.0,
-    glassRefraction: 0.65,
-    flowerCount: 5,
-    petalCount: 32,
-    bubbleCount: 80,
-    sprayCount: 60,
-    seabirdCount: 5,
-    waterbirdCount: 2,
-    godRayCount: 7,
-    causticDetail: 0.65,
-    foamDetail: 0.6,
+    fftSize: 128,
+    rings: 130,
+    segs: 180,
+    ssr: false,
+    scale: 0.9,
+    sprayCount: 80,
   },
 };
 
 export function detectDefaultQuality() {
-  if (typeof window === 'undefined') return 'balanced';
-  const cores = navigator.hardwareConcurrency || 4;
-  const mem = navigator.deviceMemory || 4;
-  const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-  const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const qs = new URLSearchParams(window.location.search);
+  const forced = qs.get('quality');
+  if (forced && QUALITY_PRESETS[forced]) return forced;
 
-  if (reducedMotion || (isMobile && (cores <= 4 || mem <= 3))) return 'lightweight';
-  if (isMobile || cores <= 4 || mem <= 4) return 'balanced';
-  return 'cinematic';
+  const isCoarse = window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 820;
+  const mem = navigator.deviceMemory || 4;
+  const cores = navigator.hardwareConcurrency || 4;
+  if (isCoarse || mem <= 4 || cores <= 4) return 'lightweight';
+  return 'balanced';
 }

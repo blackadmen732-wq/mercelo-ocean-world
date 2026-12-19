@@ -1,230 +1,156 @@
 import * as THREE from 'three';
-import { sampleOcean, WIND } from '../engine/waves.js';
 import { loadCachedGLTF, instantiateNormalized } from '../engine/assetPipeline.js';
 
 /**
- * Realistic Floating & Blooming Surface Flora — Powered by REAL Sketchfab CC-BY Models:
- *  - `plumeria.glb` (Tropical Hawaiian white-and-yellow Frangipani, by metabrains.ai)
- *  - `lilies.glb`   (Sculpted botanical lilies, by sligocreatures, softly graded pearly-white/blush)
- *  + GPU-instanced drifting rose-pink petals floating along the ocean current!
- *
- * Every bloom rises buoyantly during the opening entrance, unfurls/scales smoothly,
- * emits expanding concentric ripple rings into the water shader, and rides the exact
- * shared ocean wave surface normal.
+ * Photorealistic Floating Stemless Plumeria Blossoms (`plumeria.glb`)
+ * Rendered inside Abyssal's sceneA for real SSR water reflections and crisp GPU FFT buoyancy
+ * (probe indices 4..7) with genuine curved teardrop floating petals.
  */
-
-function createLoosePinkPetalGeom() {
-  const geom = new THREE.PlaneGeometry(1, 1, 6, 8);
-  const pos = geom.attributes.position;
-  const uvs = geom.attributes.uv;
+function createTeardropPetalGeometry() {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, -0.055);
+  shape.bezierCurveTo(0.036, -0.03, 0.044, 0.025, 0.0, 0.062);
+  shape.bezierCurveTo(-0.044, 0.025, -0.036, -0.03, 0, -0.055);
+  const geo = new THREE.ShapeGeometry(shape, 8);
+  const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
-    const u = (uvs.getX(i) - 0.5) * 2.0;
-    const v = uvs.getY(i);
-    const w = Math.sin(Math.pow(v, 0.65) * Math.PI) * 0.16;
-    const x = u * w;
-    const z = v * 0.22;
-    const y = Math.sin(v * Math.PI) * 0.024 + u * u * 0.025 * Math.sin(v * Math.PI);
-    pos.setXYZ(i, x, y, z);
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    pos.setZ(i, x * x * 5.0 + y * y * 2.2);
   }
-  geom.computeVertexNormals();
-  return geom;
+  geo.rotateX(-Math.PI / 2);
+  geo.computeVertexNormals();
+  return geo;
 }
 
-export function createFlowerSystem(sunDir, ripplePool, quality) {
+export function createFloatingFlowers(engine) {
   const group = new THREE.Group();
 
-  // Curated composition in the crystal-clear foreground cove (inspired by download_16 & download_17!)
-  const FLOWER_SPECS = [
-    { kind: 'plumeria', x:  1.1, z:  4.3, size: 1.05, bloomStart: 2.1, rot: 0.4 },
-    { kind: 'plumeria', x:  2.3, z:  3.1, size: 0.96, bloomStart: 2.6, rot: 1.7 },
-    { kind: 'lilies',   x:  1.4, z:  1.9, size: 1.35, bloomStart: 3.0, rot: 2.8 },
-    { kind: 'plumeria', x: -1.1, z:  4.7, size: 0.92, bloomStart: 2.4, rot: 0.9 },
-    { kind: 'plumeria', x:  3.7, z:  4.6, size: 0.88, bloomStart: 3.2, rot: 2.2 },
-    { kind: 'plumeria', x: -2.3, z:  2.6, size: 0.85, bloomStart: 3.5, rot: 3.7 },
-    { kind: 'lilies',   x:  4.2, z:  1.5, size: 1.25, bloomStart: 3.9, rot: 1.2 },
-    { kind: 'plumeria', x:  0.1, z:  6.1, size: 0.82, bloomStart: 2.9, rot: 4.5 },
-    { kind: 'plumeria', x: -3.5, z:  5.4, size: 0.90, bloomStart: 4.2, rot: 0.3 },
-    { kind: 'plumeria', x: -0.5, z:  0.1, size: 0.84, bloomStart: 4.5, rot: 2.5 },
-    { kind: 'plumeria', x:  5.2, z:  3.4, size: 0.86, bloomStart: 4.7, rot: 5.1 },
+  // Four natural stemless floating Plumeria blossoms in the sunlit shallow cove (probe indices 4..7)
+  const SPECS = [
+    { x: -0.78, z: -10.55, size: 0.62, yaw: 0.45, tiltX: 0.12, probeIdx: 4 },
+    { x:  0.48, z: -11.05, size: 0.56, yaw: 2.35, tiltX: -0.10, probeIdx: 5 },
+    { x: -0.10, z: -11.75, size: 0.50, yaw: 1.40, tiltX: 0.08, probeIdx: 6 },
+    { x:  1.15, z: -10.35, size: 0.46, yaw: 4.20, tiltX: -0.08, probeIdx: 7 },
   ];
 
-  const flowers = FLOWER_SPECS.map((spec, idx) => {
+  const items = SPECS.map((spec, idx) => {
     const root = new THREE.Group();
+    root.position.set(spec.x, 0.08, spec.z);
     group.add(root);
     return {
-      root,
       ...spec,
-      rippled: false,
-      lastPulseRipple: -10,
-      driftPhase: idx * 1.37,
+      root,
+      baseX: spec.x,
+      baseZ: spec.z,
+      phase: idx * 1.65,
+      smoothY: 0.08,
+      smoothRx: 0,
+      smoothRz: 0,
     };
   });
 
-  // Load real Sketchfab CC-BY Hawaiian Plumeria (`plumeria.glb`)
   loadCachedGLTF('./assets/models/plumeria.glb')
     .then((gltf) => {
-      flowers
-        .filter((f) => f.kind === 'plumeria')
-        .forEach((f) => {
-          const { root } = instantiateNormalized(gltf, {
-            targetSize: f.size,
-            anchor: 'bottom',
-            envMapIntensity: 1.15,
-          });
-          // Slight subtle warm glow so white petals look backlit in golden hour
-          root.traverse((obj) => {
-            if (obj.isMesh && obj.material) {
-              obj.material.side = THREE.DoubleSide;
-              if ('emissive' in obj.material) {
-                obj.material.emissive = new THREE.Color(0x281c0e);
-                obj.material.emissiveIntensity = 0.25;
-              }
+      items.forEach((f) => {
+        const { root } = instantiateNormalized(gltf, {
+          targetSize: f.size,
+          anchor: 'bottom',
+          envMapIntensity: 0.95,
+        });
+        root.traverse((obj) => {
+          if (!obj.isMesh || !obj.material) return;
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          mats.forEach((m) => {
+            m.side = THREE.DoubleSide;
+            if ('roughness' in m) m.roughness = 0.40;
+            if ('metalness' in m) m.metalness = 0.0;
+            if ('color' in m && m.color) {
+              m.color.multiply(new THREE.Color(1.0, 0.95, 0.86));
+            }
+            // Warm sunlit backlit subsurface glow so creamy petals shine against dark turquoise water
+            if ('emissive' in m) {
+              m.emissive = new THREE.Color(0x6b451c);
+              m.emissiveIntensity = 0.24;
             }
           });
-          f.root.add(root);
         });
+        root.rotation.x = f.tiltX;
+        f.root.add(root);
+      });
     })
-    .catch((err) => console.warn('Sketchfab plumeria.glb load warning:', err));
+    .catch((err) => console.warn('plumeria load warning:', err));
 
-  // Load real Sketchfab CC-BY Sculpted Lilies (`lilies.glb`)
-  loadCachedGLTF('./assets/models/lilies.glb')
-    .then((gltf) => {
-      flowers
-        .filter((f) => f.kind === 'lilies')
-        .forEach((f) => {
-          const { root } = instantiateNormalized(gltf, {
-            targetSize: f.size,
-            anchor: 'center',
-            envMapIntensity: 1.1,
-            tintColor: new THREE.Color(1.0, 0.96, 0.94), // soft pearly blush-white lily grade
-          });
-          root.position.y = 0.12;
-          root.traverse((obj) => {
-            if (obj.isMesh && obj.material) {
-              obj.material.side = THREE.DoubleSide;
-            }
-          });
-          f.root.add(root);
-        });
-    })
-    .catch((err) => console.warn('Sketchfab lilies.glb load warning:', err));
-
-  // Loose drifting rose-pink petals floating on the surface current (`download_17.png`)
-  const maxPetals = 110;
-  const pinkMat = new THREE.MeshStandardMaterial({
-    color: 0xf4a4b4,
-    emissive: 0x3b151e,
+  // Sculpted curved teardrop petals drifting softly around the Plumeria blooms
+  const PETAL_COUNT = 16;
+  const petalGeo = createTeardropPetalGeometry();
+  const petalMat = new THREE.MeshStandardMaterial({
+    color: 0xfcead6,
+    emissive: 0x5c3915,
     emissiveIntensity: 0.22,
-    roughness: 0.35,
+    roughness: 0.36,
+    metalness: 0.0,
     side: THREE.DoubleSide,
   });
-  const petalInstanced = new THREE.InstancedMesh(createLoosePinkPetalGeom(), pinkMat, maxPetals);
-  petalInstanced.frustumCulled = false;
-  const petalSeeds = [];
-  for (let i = 0; i < maxPetals; i++) {
-    const angle = Math.random() * Math.PI * 2;
-    const radius = 0.7 + Math.random() * 12.5;
-    petalSeeds.push({
-      x: 1.4 + Math.cos(angle) * radius,
-      z: 3.8 + Math.sin(angle) * radius * 0.85,
-      rotY: Math.random() * Math.PI * 2,
-      spin: (Math.random() - 0.5) * 0.28,
-      scale: 0.95 + Math.random() * 0.85,
-      driftSpeed: 0.05 + Math.random() * 0.07,
-      phase: Math.random() * Math.PI * 2,
-    });
-  }
-  group.add(petalInstanced);
-
-  let introStartTime = 0;
-  let activeWaveCount = quality.waveCount;
-
-  function applyQuality(q) {
-    activeWaveCount = q.waveCount;
-    flowers.forEach((f, i) => {
-      f.root.visible = i < q.flowerCount;
-    });
-    petalInstanced.count = q.petalCount;
-  }
-  applyQuality(quality);
-
-  function resetBloom(nowTime) {
-    introStartTime = nowTime;
-    flowers.forEach((f) => {
-      f.rippled = false;
-    });
-  }
-
-  const upVec = new THREE.Vector3(0, 1, 0);
-  const surfNorm = new THREE.Vector3();
-  const tiltQuat = new THREE.Quaternion();
-  const spinQuat = new THREE.Quaternion();
-  const sampleOut = { y: 0, dispX: 0, dispZ: 0, nx: 0, ny: 1, nz: 0 };
+  const petals = new THREE.InstancedMesh(petalGeo, petalMat, PETAL_COUNT);
+  const petalSeeds = Array.from({ length: PETAL_COUNT }, (_, i) => ({
+    ox: (Math.random() - 0.5) * 3.4,
+    oz: (Math.random() - 0.5) * 3.0,
+    phase: i * 1.17,
+    rot: Math.random() * Math.PI * 2,
+    scale: 0.65 + Math.random() * 0.5,
+  }));
+  group.add(petals);
   const dummy = new THREE.Object3D();
 
-  function update(time) {
-    const sinceIntro = time - introStartTime;
+  let avgFlowerH = 0;
 
-    for (let i = 0; i < flowers.length; i++) {
-      const f = flowers[i];
-      if (!f.root.visible) continue;
+  function update(time, dt) {
+    const smooth = Math.min(1, dt * 18.0);
+    let hSum = 0;
+    items.forEach((f, idx) => {
+      const wx = f.baseX + Math.sin(time * 0.14 + f.phase) * 0.22;
+      const wz = f.baseZ + Math.cos(time * 0.11 + f.phase) * 0.18;
 
-      const wx = f.x + Math.sin(time * 0.18 + f.driftPhase) * 0.34;
-      const wz = f.z + Math.cos(time * 0.14 + f.driftPhase * 1.2) * 0.28;
-      sampleOcean(wx, wz, time, activeWaveCount, sampleOut);
+      engine.probePositions[f.probeIdx].set(wx, wz);
+      engine.flowerCenters[idx].set(wx, 0, wz);
 
-      const rawT = THREE.MathUtils.clamp((sinceIntro - f.bloomStart) / 3.2, 0, 1);
-      const bloom = 1.0 - Math.pow(1.0 - rawT, 3.0);
+      const sample = engine.probeResults[f.probeIdx];
+      hSum += sample.h;
+      const targetY = sample.h + 0.055;
+      const targetRx = Math.max(-0.26, Math.min(0.26, sample.sz * 0.38));
+      const targetRz = Math.max(-0.26, Math.min(0.26, -sample.sx * 0.38));
 
-      if (!f.rippled && rawT > 0.15) {
-        f.rippled = true;
-        ripplePool.emit(wx + sampleOut.dispX, wz + sampleOut.dispZ, time, 1.15);
-        f.lastPulseRipple = time;
-      } else if (rawT >= 1.0 && time - f.lastPulseRipple > 7.2 + (i % 4) * 2.0) {
-        ripplePool.emit(wx + sampleOut.dispX, wz + sampleOut.dispZ, time, 0.48);
-        f.lastPulseRipple = time;
-      }
+      f.smoothY += (targetY - f.smoothY) * smooth;
+      f.smoothRx += (targetRx - f.smoothRx) * smooth;
+      f.smoothRz += (targetRz - f.smoothRz) * smooth;
 
-      const submerge = (1.0 - bloom) * -0.50;
-      f.root.position.set(
-        wx + sampleOut.dispX * 0.85,
-        sampleOut.y + 0.08 + submerge,
-        wz + sampleOut.dispZ * 0.85
+      f.root.position.set(wx, f.smoothY, wz);
+      f.root.rotation.set(f.smoothRx, f.yaw + Math.sin(time * 0.16 + f.phase) * 0.14, f.smoothRz);
+    });
+
+    avgFlowerH = hSum / items.length;
+    for (let i = 0; i < PETAL_COUNT; i++) {
+      const s = petalSeeds[i];
+      const px = 0.1 + s.ox + Math.sin(time * 0.15 + s.phase) * 0.32;
+      const pz = -10.9 + s.oz + Math.cos(time * 0.12 + s.phase) * 0.28;
+      dummy.position.set(px, avgFlowerH + 0.065 + Math.sin(time * 1.3 + s.phase) * 0.01, pz);
+      dummy.rotation.set(
+        Math.sin(time * 0.9 + s.phase) * 0.12,
+        s.rot + time * 0.09,
+        Math.cos(time * 0.8 + s.phase) * 0.12
       );
-
-      // Gentle buoyant bloom expansion + organic breathing sway
-      const breath = 1.0 + Math.sin(time * 0.9 + f.driftPhase) * 0.03 * bloom;
-      f.root.scale.setScalar((0.18 + 0.82 * bloom) * breath);
-
-      surfNorm.set(sampleOut.nx * 0.72, 1.0, sampleOut.nz * 0.72).normalize();
-      tiltQuat.setFromUnitVectors(upVec, surfNorm);
-      spinQuat.setFromAxisAngle(upVec, f.rot + Math.sin(time * 0.22 + f.driftPhase) * 0.22 + (1.0 - bloom) * 1.4);
-      f.root.quaternion.copy(tiltQuat).multiply(spinQuat);
-    }
-
-    const pCount = petalInstanced.count;
-    for (let i = 0; i < pCount; i++) {
-      const p = petalSeeds[i];
-      const drift = time * p.driftSpeed;
-      const wx = p.x + Math.sin(drift + p.phase) * 1.1 + WIND.dir.x * Math.sin(drift * 0.4) * 0.8;
-      const wz = p.z + Math.cos(drift * 0.85 + p.phase) * 0.9 + WIND.dir.y * Math.sin(drift * 0.4) * 0.8;
-      sampleOcean(wx, wz, time, Math.min(activeWaveCount, 8), sampleOut);
-
-      dummy.position.set(wx + sampleOut.dispX * 0.8, sampleOut.y + 0.095, wz + sampleOut.dispZ * 0.8);
-      surfNorm.set(sampleOut.nx * 0.78, 1.0, sampleOut.nz * 0.78).normalize();
-      tiltQuat.setFromUnitVectors(upVec, surfNorm);
-      spinQuat.setFromAxisAngle(upVec, p.rotY + time * p.spin);
-      dummy.quaternion.copy(tiltQuat).multiply(spinQuat);
-      dummy.scale.setScalar(p.scale);
+      dummy.scale.setScalar(s.scale);
       dummy.updateMatrix();
-      petalInstanced.setMatrixAt(i, dummy.matrix);
+      petals.setMatrixAt(i, dummy.matrix);
     }
-    petalInstanced.instanceMatrix.needsUpdate = true;
+    petals.instanceMatrix.needsUpdate = true;
   }
 
-  function getHeroFlowerPos(out = new THREE.Vector3()) {
-    return out.copy(flowers[0].root.position);
-  }
-
-  return { group, update, resetBloom, applyQuality, getHeroFlowerPos };
+  return {
+    group,
+    items,
+    getFlowerSurfaceY: () => avgFlowerH,
+    update,
+  };
 }

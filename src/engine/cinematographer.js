@@ -1,238 +1,222 @@
 import * as THREE from 'three';
-import { sampleOcean } from './waves.js';
 
 /**
- * Autonomous Documentary Cinematographer (World-Only Rebuild).
- *
- * Smoothly transitions inside ONE unbroken 3D world between:
- *  - Opening Rise: Underwater sanctuary (bottom-right looking up through bubbles,
- *    god rays & Snell's window) -> breaking surface beside blooming lilies -> golden sunset!
- *  - Curated autonomous compositions:
- *      1. `horizon`   — Wide golden-hour cumulus sunset, foreground lilies, midground yacht
- *      2. `wave`      — Water-level view straight into the glowing molten-gold curling barrel wave
- *      3. `flowers`   — Elevated 3/4 macro over bloomed white lilies, plumerias, pink petals & ripples
- *      4. `sailboat`  — Graceful 3/4 yacht beam shot (~18m away, full sails, wake & golden horizon)
- *      5. `seabirds`  — Tracking rigged flying seabirds soaring against golden cumulus clouds
- *      6. `underwater`— Luminous turquoise seabed caustics, god rays, bubbles & Snell's window
+ * Autonomous Nature-Documentary Cinematographer for mercelo. Living Ocean World
+ * Built around the four essential luxury compositions + smooth underwater-to-surface rise:
+ *  - Opening Rise : peaceful underwater sandy seabed -> waterline breach (lens droplets) -> golden sunset
+ *  - 01 Sunset    : low orange sun, rich backlit clouds, concentrated molten-gold reflection path
+ *  - 02 Wave      : low-angle telephoto skim across backlit translucent amber FFT swells & foam
+ *  - 03 Flowers   : intimate overhead/low orbit over floating Plumeria & Lilies with gentle ripples
+ *  - 04 Sailboat  : serene approach toward teak yacht & distant silhouetted seabirds
+ *  - 05 Underwater: meditative drift above sunlit caustics sandy seabed (zero fish)
  */
 
-function smootherstep(t) {
-  const c = THREE.MathUtils.clamp(t, 0, 1);
-  return c * c * c * (c * (c * 6 - 15) + 10);
-}
+const SHOT_CYCLE = ['horizon', 'wave', 'flowers', 'sailboat', 'horizon'];
 
-export class AutonomousCinematographer {
-  constructor(camera, { getHeroFlowerPos, getWaveFocusPos, getBoatState, getLeadBirdPos }) {
-    this.camera = camera;
-    this.getHeroFlowerPos = getHeroFlowerPos;
-    this.getWaveFocusPos = getWaveFocusPos;
-    this.getBoatState = getBoatState;
-    this.getLeadBirdPos = getLeadBirdPos;
+export function createCinematographer(camera, { getSailboatPos, getWaterHeight }) {
+  const pos = new THREE.Vector3();
+  const target = new THREE.Vector3();
+  const desiredPos = new THREE.Vector3();
+  const desiredTarget = new THREE.Vector3();
+  const boatPos = new THREE.Vector3();
 
-    this.mode = 'auto';
-    this.introStartTime = 0;
-    this.introDuration = 6.2;
-    this.inIntro = true;
+  let mode = 'auto'; // 'auto' | 'horizon' | 'wave' | 'flowers' | 'sailboat' | 'underwater'
+  let riseProgress = 0; // 0..1 opening rise from underwater seabed to sunset horizon
+  let riseActive = true;
+  let cycleIndex = 0;
+  let shotElapsed = 0;
+  const SHOT_DURATION = 16.0;
 
-    this.playlist = ['horizon', 'wave', 'flowers', 'sailboat', 'seabirds', 'horizon'];
-    this.shotDurations = [10.0, 9.5, 9.0, 10.0, 8.5, 10.0];
-    this.shotIndex = 0;
-    this.shotElapsed = 0;
+  let pointerX = 0;
+  let pointerY = 0;
+  let smoothPx = 0;
+  let smoothPy = 0;
+  let desiredFov = 46;
+  let currentFov = 46;
 
-    this.currentPos = new THREE.Vector3(6.4, -3.4, 9.2);
-    this.currentTarget = new THREE.Vector3(0.4, 1.3, 1.2);
-    this.desiredPos = new THREE.Vector3();
-    this.desiredTarget = new THREE.Vector3();
+  // Initialize submerged looking up toward golden Snell's window
+  pos.set(1.8, -2.1, 1.5);
+  target.set(-1.5, 0.8, -14.0);
 
-    this.pointer = new THREE.Vector2(0, 0);
-    this.smoothPointer = new THREE.Vector2(0, 0);
-    this.reducedMotion = false;
-
-    this._v1 = new THREE.Vector3();
-    this._oceanSample = { y: 0 };
-
-    // Bottom-right underwater -> surface breach beside blooming flowers -> golden sunset horizon
-    this.introPosCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(6.4, -3.4,  9.2),
-      new THREE.Vector3(4.8, -1.6,  7.8),
-      new THREE.Vector3(3.2,  0.45, 7.0),
-      new THREE.Vector3(2.2,  1.85, 9.4),
-      new THREE.Vector3(2.0,  2.95, 13.0),
-    ]);
-
-    this.introTargetCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0.2,  1.6,  1.0),
-      new THREE.Vector3(1.1,  0.5,  2.8),
-      new THREE.Vector3(1.3,  0.12, 3.6),
-      new THREE.Vector3(-2.5, 0.9, -12.0),
-      new THREE.Vector3(-5.0, 2.2, -42.0),
-    ]);
+  function setPointer(nx, ny) {
+    pointerX = Math.max(-1, Math.min(1, nx));
+    pointerY = Math.max(-1, Math.min(1, ny));
   }
 
-  replayIntro(nowTime) {
-    this.mode = 'auto';
-    this.inIntro = true;
-    this.introStartTime = nowTime;
-    this.shotIndex = 0;
-    this.shotElapsed = 0;
-    this.currentPos.copy(this.introPosCurve.getPoint(0));
-    this.currentTarget.copy(this.introTargetCurve.getPoint(0));
-  }
-
-  setMode(mode, snap = false, time = 0) {
-    this.mode = mode;
-    this.inIntro = false;
-    this.shotElapsed = 0;
-    if (snap && mode !== 'auto') {
-      this._computeShotPose(mode, time, this.camera.aspect || 1.6);
-      this.currentPos.copy(this.desiredPos);
-      this.currentTarget.copy(this.desiredTarget);
+  function setMode(nextMode, instant = false) {
+    mode = nextMode;
+    if (nextMode !== 'auto') {
+      riseActive = false;
+      riseProgress = 1;
+    }
+    shotElapsed = 0;
+    if (instant) {
+      computeShot(getActiveShot(), performance.now() * 0.001, desiredPos, desiredTarget);
+      pos.copy(desiredPos);
+      target.copy(desiredTarget);
+      currentFov = desiredFov;
+      camera.fov = currentFov;
+      camera.position.copy(pos);
+      camera.lookAt(target);
+      camera.updateProjectionMatrix();
     }
   }
 
-  setPointer(nx, ny) {
-    this.pointer.set(THREE.MathUtils.clamp(nx, -1, 1), THREE.MathUtils.clamp(ny, -1, 1));
+  function replayRise() {
+    mode = 'auto';
+    riseActive = true;
+    riseProgress = 0;
+    cycleIndex = 0;
+    shotElapsed = 0;
+    pos.set(1.8, -2.1, 1.5);
+    target.set(-1.5, 0.8, -14.0);
   }
 
-  getActiveShotName() {
-    if (this.inIntro) return 'intro';
-    if (this.mode !== 'auto') return this.mode;
-    return this.playlist[this.shotIndex];
+  function getActiveShot() {
+    if (riseActive) return 'rise';
+    if (mode !== 'auto') return mode;
+    return SHOT_CYCLE[cycleIndex % SHOT_CYCLE.length];
   }
 
-  _computeShotPose(shot, time, aspect) {
-    const portraitPad = aspect < 0.85 ? 1.25 : 1.0;
+  function computeShot(shot, time, outPos, outTarget) {
+    const aspect = window.innerWidth / Math.max(window.innerHeight, 1);
+    const portrait = aspect < 0.88;
+    const fovPad = portrait ? 7 : 0;
 
-    if (shot === 'underwater') {
-      // Frame BOTH bright sandy seabed caustics in the lower 45% AND sunlit god rays + Snell's Window overhead!
-      this.desiredPos.set(
-        6.2 + Math.sin(time * 0.20) * 0.8,
-        -3.5 + Math.sin(time * 0.28) * 0.25,
-        8.6 + Math.cos(time * 0.18) * 0.7
+    if (shot === 'rise') {
+      // Smooth 7.5-second cinema rise: underwater sandy cove -> waterline breach -> sunset horizon
+      const t = riseProgress;
+      const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      outPos.set(
+        THREE.MathUtils.lerp(1.8, 0.0, ease) + Math.sin(time * 0.25) * 0.35,
+        THREE.MathUtils.lerp(-2.05, 4.6, Math.pow(ease, 1.15)),
+        THREE.MathUtils.lerp(1.5, 16.0, ease)
       );
-      this.desiredTarget.set(
-        0.5 + Math.sin(time * 0.14) * 0.5,
-        -2.05,
-        0.4
+      outTarget.set(
+        THREE.MathUtils.lerp(-1.5, -1.8, ease),
+        THREE.MathUtils.lerp(-0.4, 2.2, ease),
+        THREE.MathUtils.lerp(-14.0, -90.0, ease)
       );
+      desiredFov = 48 + fovPad;
       return;
     }
 
-    if (shot === 'flowers') {
-      const hero = this.getHeroFlowerPos(this._v1);
-      const orbit = time * 0.10;
-      this.desiredPos.set(
-        hero.x + Math.sin(orbit) * 1.9 * portraitPad + 1.6,
-        2.65 + Math.sin(time * 0.3) * 0.12,
-        hero.z + Math.cos(orbit) * 1.8 * portraitPad + 2.7
-      );
-      this.desiredTarget.set(hero.x + 0.45, hero.y - 0.05, hero.z - 0.55);
+    if (shot === 'horizon') {
+      // 01 — The Sunset: serene wide glide facing low amber sun, backlit clouds & golden path
+      const drift = Math.sin(time * 0.09) * 3.8;
+      outPos.set(drift, 4.6 + Math.sin(time * 0.16) * 0.35, 16.0 - Math.cos(time * 0.07) * 2.5);
+      outTarget.set(-2.5 + drift * 0.35, 2.1, -95.0);
+      desiredFov = 46 + fovPad;
       return;
     }
 
     if (shot === 'wave') {
-      // Water-level cinema shot staring straight into the backlit glowing molten-gold hollow curling barrel!
-      const focus = this.getWaveFocusPos(this._v1);
-      this.desiredPos.set(
-        focus.x + 6.4 * portraitPad + Math.sin(time * 0.16) * 1.1,
-        1.42 + Math.sin(time * 0.36) * 0.12,
-        focus.z + 9.2 * portraitPad + Math.cos(time * 0.14) * 1.0
+      // 02 — The Golden Wave: low-angle telephoto skim right above rolling backlit FFT swells
+      const glideX = -6.0 + Math.sin(time * 0.14) * 5.0;
+      const glideZ = -18.0 - Math.cos(time * 0.11) * 6.0;
+      const waterH = getWaterHeight ? getWaterHeight() : 0;
+      outPos.set(glideX, Math.max(waterH + 1.15, 1.75), glideZ);
+      outTarget.set(glideX - 4.5, 0.95, glideZ - 48.0);
+      desiredFov = 38 + fovPad;
+      return;
+    }
+
+    if (shot === 'flowers') {
+      // 03 — The Flowers: intimate romantic golden-hour macro orbit across floating Plumeria blooms
+      const ang = Math.sin(time * 0.16) * 0.45;
+      const r = portrait ? 3.2 : 2.55;
+      const cx = -0.15;
+      const cz = -10.9;
+      const waterH = getWaterHeight ? getWaterHeight() : 0;
+      outPos.set(
+        cx + Math.sin(ang) * r,
+        Math.max(waterH + 0.92, 1.05) + Math.sin(time * 0.22) * 0.12,
+        cz + Math.cos(ang) * r
       );
-      this.desiredTarget.set(focus.x - 1.2, focus.y + 0.55, focus.z - 0.8);
+      outTarget.set(cx - 0.1, waterH + 0.14, cz - 0.35);
+      desiredFov = 38 + fovPad;
       return;
     }
 
     if (shot === 'sailboat') {
-      // Proper cinematic 3/4 yacht framing (~19m away so ENTIRE hull, tall sails, wake & sunset fit!)
-      const boat = this.getBoatState();
-      const bx = boat.position.x;
-      const bz = boat.position.z;
-      const sinH = Math.sin(boat.heading);
-      const cosH = Math.cos(boat.heading);
-      const side = 16.5 * portraitPad;
-      const ahead = 9.5 * portraitPad;
-      this.desiredPos.set(
-        bx + cosH * side + sinH * ahead,
-        3.6 + Math.sin(time * 0.32) * 0.25,
-        bz - sinH * side + cosH * ahead
+      // 04 — The Sailboat: peaceful golden-hour approach framing full teak hull + full mast tip
+      getSailboatPos(boatPos);
+      const ang = 0.54 + Math.sin(time * 0.08) * 0.22;
+      const dist = portrait ? 42.0 : 35.5;
+      outPos.set(
+        boatPos.x - Math.sin(ang) * dist,
+        4.6 + Math.sin(time * 0.18) * 0.28,
+        boatPos.z + Math.cos(ang) * dist
       );
-      this.desiredTarget.set(bx, 3.2, bz);
+      outTarget.set(boatPos.x - 1.4, boatPos.y + 4.6, boatPos.z - 1.0);
+      desiredFov = 44 + fovPad;
       return;
     }
 
-    if (shot === 'seabirds') {
-      // Sweeping golden-hour shot tracking the rigged soaring birds over sunlit waves & cumulus clouds!
-      const lead = this.getLeadBirdPos(this._v1);
-      this.desiredPos.set(
-        lead.x * 0.35 + 6.5,
-        5.2 + Math.sin(time * 0.24) * 0.4,
-        lead.z + 18.5 * portraitPad
-      );
-      this.desiredTarget.set(lead.x * 0.75 - 2.0, lead.y + 0.4, lead.z - 6.0);
-      return;
+    if (shot === 'underwater') {
+      // 05 — Underwater: meditative clear-water drift showing both sandy caustics & Snell's window
+      const driftX = Math.sin(time * 0.15) * 2.4;
+      const driftZ = -2.5 + Math.cos(time * 0.12) * 2.0;
+      outPos.set(driftX, -2.05 + Math.sin(time * 0.28) * 0.15, driftZ);
+      outTarget.set(driftX - 1.0, 0.35, driftZ - 12.0);
+      desiredFov = 54 + fovPad;
     }
-
-    // Default signature 'horizon': golden cumulus sky, glowing sun, breaking wave left, yacht midground, lilies near!
-    const sway = Math.sin(time * 0.10);
-    const drift = Math.cos(time * 0.08);
-    this.desiredPos.set(
-      2.2 + sway * 2.4 * portraitPad,
-      3.05 + Math.sin(time * 0.26) * 0.16,
-      12.8 * portraitPad + drift * 1.3
-    );
-    this.desiredTarget.set(-5.2 + sway * 1.6, 2.35, -42.0);
   }
 
-  update(time, dt, activeWaves) {
-    this.smoothPointer.lerp(this.pointer, Math.min(1, dt * 3.5));
-    const aspect = this.camera.aspect || 1.6;
-
-    if (this.reducedMotion) {
-      this.inIntro = false;
-      this._computeShotPose('horizon', 0, aspect);
-      this.currentPos.lerp(this.desiredPos, Math.min(1, dt * 2.0));
-      this.currentTarget.lerp(this.desiredTarget, Math.min(1, dt * 2.0));
-    } else if (this.inIntro && this.mode === 'auto') {
-      const rawT = (time - this.introStartTime) / this.introDuration;
-      if (rawT >= 1.0) {
-        this.inIntro = false;
-        this.shotIndex = 0;
-        this.shotElapsed = 0;
+  function update(time, dt) {
+    if (riseActive) {
+      riseProgress = Math.min(1, riseProgress + dt / 7.5);
+      if (riseProgress >= 1) {
+        riseActive = false;
+        shotElapsed = 0;
       }
-      const u = smootherstep(Math.min(rawT, 1.0));
-      this.introPosCurve.getPoint(u, this.desiredPos);
-      this.introTargetCurve.getPoint(u, this.desiredTarget);
-      const follow = Math.min(1, dt * 4.5);
-      this.currentPos.lerp(this.desiredPos, follow);
-      this.currentTarget.lerp(this.desiredTarget, follow);
-    } else {
-      if (this.mode === 'auto') {
-        this.shotElapsed += dt;
-        if (this.shotElapsed >= this.shotDurations[this.shotIndex]) {
-          this.shotElapsed = 0;
-          this.shotIndex = (this.shotIndex + 1) % this.playlist.length;
-        }
-      }
-
-      const shot = this.getActiveShotName();
-      this._computeShotPose(shot, time, aspect);
-
-      const lerpRate = this.mode === 'auto' ? 0.55 : 1.45;
-      this.currentPos.lerp(this.desiredPos, Math.min(1, dt * lerpRate));
-      this.currentTarget.lerp(this.desiredTarget, Math.min(1, dt * lerpRate * 1.15));
-
-      if (shot !== 'underwater') {
-        sampleOcean(this.currentPos.x, this.currentPos.z, time, Math.min(activeWaves, 8), this._oceanSample);
-        const minSafeY = this._oceanSample.y + 0.65;
-        if (this.currentPos.y < minSafeY) {
-          this.currentPos.y = THREE.MathUtils.lerp(this.currentPos.y, minSafeY, Math.min(1, dt * 6.0));
-        }
+    } else if (mode === 'auto') {
+      shotElapsed += dt;
+      if (shotElapsed >= SHOT_DURATION) {
+        shotElapsed = 0;
+        cycleIndex = (cycleIndex + 1) % SHOT_CYCLE.length;
       }
     }
 
-    const px = this.smoothPointer.x * 0.65;
-    const py = this.smoothPointer.y * 0.32;
-    this.camera.position.set(this.currentPos.x + px, this.currentPos.y + py, this.currentPos.z);
-    this.camera.lookAt(this.currentTarget.x + px * 0.35, this.currentTarget.y + py * 0.22, this.currentTarget.z);
+    const active = getActiveShot();
+    computeShot(active, time, desiredPos, desiredTarget);
+
+    // Subtle, silky parallax from mouse / touch
+    smoothPx += (pointerX - smoothPx) * Math.min(1, dt * 3.0);
+    smoothPy += (pointerY - smoothPy) * Math.min(1, dt * 3.0);
+    const pxScale = active === 'flowers' ? 0.32 : 1.1;
+    desiredPos.x += smoothPx * pxScale;
+    desiredPos.y += smoothPy * (pxScale * 0.38);
+
+    // Prevent above-water shots from accidentally dipping under a large FFT crest
+    if (active !== 'underwater' && active !== 'rise' && getWaterHeight) {
+      const minClear = getWaterHeight() + 0.85;
+      if (desiredPos.y < minClear) desiredPos.y = minClear;
+    }
+
+    const damp = active === 'rise' ? Math.min(1, dt * 2.6) : Math.min(1, dt * 1.45);
+    pos.lerp(desiredPos, damp);
+    target.lerp(desiredTarget, damp);
+    currentFov += (desiredFov - currentFov) * Math.min(1, dt * 1.8);
+
+    camera.fov = currentFov;
+    camera.position.copy(pos);
+    camera.lookAt(target);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld(true);
+
+    return {
+      shot: active,
+      mode,
+      sprayIntensity: active === 'wave' ? 0.95 : active === 'horizon' ? 0.25 : 0.0,
+    };
   }
+
+  return {
+    setMode,
+    setPointer,
+    replayRise,
+    getActiveShot,
+    update,
+  };
 }
