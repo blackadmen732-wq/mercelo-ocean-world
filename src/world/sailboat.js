@@ -5,15 +5,16 @@ import { loadCachedGLTF, instantiateNormalized } from '../engine/assetPipeline.j
  * Graceful Distant Teak Sailing Yacht
  * Rendered inside Abyssal's sceneA for real SSR water reflections and exact 3-point GPU FFT buoyancy.
  */
-export function createSailboat(engine) {
+export function createSailboat(engine, opts = {}) {
+  const { x = -22.0, z = -74.0, heading = 0.72, size = 13.8, probes = true, drift = 1.0 } = opts;
   const root = new THREE.Group();
   const holder = new THREE.Group();
   root.add(holder);
 
-  loadCachedGLTF('./assets/models/yacht.glb', { deferMs: 200 })
+  loadCachedGLTF('./assets/models/yacht.glb', { section: 'yacht' })
     .then((gltf) => {
       const { root: yachtRoot } = instantiateNormalized(gltf, {
-        targetSize: 13.8,
+        targetSize: size,
         anchor: 'bottom',
         envMapIntensity: 0.95,
       });
@@ -39,23 +40,23 @@ export function createSailboat(engine) {
       const box = new THREE.Box3().setFromObject(yachtRoot);
       const sz = box.getSize(new THREE.Vector3());
       // Seat hull cleanly so teak gunwales & cockpit ride clearly above swells!
-      yachtRoot.position.y -= sz.y * 0.012;
+      yachtRoot.position.y -= sz.y * 0.004;
       holder.add(yachtRoot);
     })
     .catch((err) => console.warn('yacht.glb load warning:', err));
 
   const state = {
-    x: -22.0,
-    z: -74.0,
-    heading: 0.72,
+    x,
+    z,
+    heading,
     smoothY: -0.28,
     smoothPitch: 0,
     smoothRoll: 0,
   };
 
   function update(time, dt) {
-    const driftX = state.x + Math.sin(time * 0.032) * 10.5;
-    const driftZ = state.z + Math.cos(time * 0.025) * 6.5;
+    const driftX = state.x + Math.sin(time * 0.032 + x) * 10.5 * drift;
+    const driftZ = state.z + Math.cos(time * 0.025 + x) * 6.5 * drift;
     const yaw = state.heading + Math.sin(time * 0.04) * 0.14;
 
     const fx = Math.sin(yaw);
@@ -63,16 +64,24 @@ export function createSailboat(engine) {
     const rx = Math.cos(yaw);
     const rz = -Math.sin(yaw);
 
-    engine.probePositions[1].set(driftX, driftZ);
-    engine.probePositions[2].set(driftX + fx * 4.5, driftZ + fz * 4.5);
-    engine.probePositions[3].set(driftX + rx * 2.2, driftZ + rz * 2.2);
-
-    const hCenter = engine.probeResults[1].h;
-    const hBow = engine.probeResults[2].h;
-    const hStbd = engine.probeResults[3].h;
+    let hCenter, hBow, hStbd;
+    if (probes) {
+      engine.probePositions[1].set(driftX, driftZ);
+      engine.probePositions[2].set(driftX + fx * 4.5, driftZ + fz * 4.5);
+      engine.probePositions[3].set(driftX + rx * 2.2, driftZ + rz * 2.2);
+      hCenter = engine.probeResults[1].h;
+      hBow = engine.probeResults[2].h;
+      hStbd = engine.probeResults[3].h;
+    } else {
+      // Far boats: gentle analytic swell instead of spending GPU height probes
+      hCenter = Math.sin(time * 0.55 + x) * 0.35;
+      hBow = Math.sin(time * 0.55 + x + 0.9) * 0.35;
+      hStbd = Math.sin(time * 0.61 + x + 0.4) * 0.3;
+    }
 
     const avgH = hCenter * 0.5 + hBow * 0.25 + hStbd * 0.25;
-    const targetY = Math.min(avgH, hCenter) - 0.34;
+    // Ride on the averaged swell so the hull stays visible (v4 sank it below the waterline)
+    const targetY = avgH - 0.06;
     const targetPitch = Math.max(-0.13, Math.min(0.13, Math.atan2(hBow - hCenter, 4.5) * 0.48));
     const targetRoll = Math.max(-0.16, Math.min(0.16, Math.atan2(hCenter - hStbd, 2.2) * 0.50 + 0.03));
 

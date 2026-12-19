@@ -56,7 +56,7 @@
     },
     {
       "id": "coast_sand",
-      "path": "./assets/coast_sand_diff.jpg",
+      "path": "./assets/coast_sand_diff_1024.webp",
       "source": "Poly Haven",
       "title": "Coast Sand 01 (Diffuse + Normal PBR)",
       "license": "CC0 1.0",

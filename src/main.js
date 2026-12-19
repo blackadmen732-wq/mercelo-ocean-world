@@ -6,7 +6,39 @@ import { createSailboat } from './world/sailboat.js';
 import { createDistantSeabirds } from './world/wildlife.js';
 import { createBeachPalms } from './world/beachPalms.js';
 import { createCinematographer } from './engine/cinematographer.js';
-import { getAssetLoadStatus } from './engine/assetPipeline.js';
+import { getAssetLoadStatus, releaseSection, releasedSections } from './engine/assetPipeline.js';
+import { probeDevice, pickTier, createFrameGovernor, saveMeasuredTier } from './engine/deviceProfile.js';
+import { attachGlass } from './ui/glass.js';
+
+/* Which model sections each camera view needs. The current view loads first,
+ * everything else streams in once the first frames are on screen. */
+const VIEW_SECTIONS = {
+  rise: ['flowers', 'palms', 'yacht', 'birds'],
+  horizon: ['palms', 'yacht', 'birds'],
+  beach: ['palms'],
+  wave: ['yacht', 'palms', 'birds'],
+  flowers: ['flowers'],
+  sailboat: ['yacht', 'birds'],
+  underwater: ['flowers'],
+};
+const ALL_SECTIONS = ['flowers', 'palms', 'yacht', 'birds'];
+
+function showPosterOnly(reason) {
+  document.documentElement.classList.add('world-static');
+  const hud = document.getElementById('world-hud');
+  if (hud) hud.style.display = 'none';
+  window.__world = { mode: 'static', reason };
+}
+
+function fadeOutPoster() {
+  const poster = document.getElementById('world-poster');
+  if (poster) poster.classList.add('poster-hidden');
+}
+
+function fadeInPoster() {
+  const poster = document.getElementById('world-poster');
+  if (poster) poster.classList.remove('poster-hidden');
+}
 
 /**
  * mercelo. — Living Ocean & Golden Beach World (v3 — Real 3-Cascade GPU FFT + Breaking Surf)
@@ -65,8 +97,17 @@ function createAmbientAudio() {
 
 function boot() {
   const qs = new URLSearchParams(window.location.search);
-  const qualityKey = detectDefaultQuality();
-  const qualityPreset = QUALITY_PRESETS[qualityKey];
+  const profile = probeDevice();
+  const forced = qs.get('quality');
+  const pick = pickTier(profile, { forced: forced && (QUALITY_PRESETS[forced] || forced === 'static') ? forced : null });
+  const plansEl = document.getElementById('plans');
+  if ((qs.get('plans') === '1' || document.body.dataset.plans === 'on') && plansEl) plansEl.hidden = false;
+  if (pick.tier === 'static') {
+    showPosterOnly(pick.reasons.join('; '));
+    return;
+  }
+  const qualityKey = pick.tier;
+  const qualityPreset = { ...QUALITY_PRESETS[qualityKey] };
 
   const canvas = document.getElementById('ocean-canvas');
   const renderer = new THREE.WebGLRenderer({
@@ -95,10 +136,11 @@ function boot() {
 
   // Poly Haven CC0 Coastal Sand PBR for golden beach + shallow seabed caustics
   const texLoader = new THREE.TextureLoader();
-  const sandDiffuseTex = texLoader.load('./assets/coast_sand_diff.jpg');
+  const sandRes = qualityPreset.sandRes || 1024;
+  const sandDiffuseTex = texLoader.load(`./assets/coast_sand_diff_${sandRes}.webp`);
   sandDiffuseTex.wrapS = sandDiffuseTex.wrapT = THREE.RepeatWrapping;
   sandDiffuseTex.colorSpace = THREE.SRGBColorSpace;
-  const sandNormalTex = texLoader.load('./assets/coast_sand_nor.jpg');
+  const sandNormalTex = texLoader.load(`./assets/coast_sand_nor_${sandRes}.webp`);
   sandNormalTex.wrapS = sandNormalTex.wrapT = THREE.RepeatWrapping;
 
   const engine = createAbyssalOceanEngine({
@@ -113,11 +155,19 @@ function boot() {
   // Real 3D Assets inside sceneA (receiving unified golden-hour light + live SSR water reflections!)
   const flowers = createFloatingFlowers(engine);
   const sailboat = createSailboat(engine);
+  // Two more boats further out so the horizon isn't empty (same model, loaded once)
+  const farBoats = [
+    createSailboat(engine, { x: 95, z: -260, heading: -0.4, size: 12.5, probes: false, drift: 1.6 }),
+    createSailboat(engine, { x: -160, z: -420, heading: 1.9, size: 14.5, probes: false, drift: 2.2 }),
+  ];
   const seabirds = createDistantSeabirds();
   const beachPalms = createBeachPalms();
 
   engine.sceneA.add(flowers.group);
   engine.sceneA.add(sailboat.root);
+  const farBoatGroup = new THREE.Group();
+  farBoats.forEach((b) => farBoatGroup.add(b.root));
+  engine.sceneA.add(farBoatGroup);
   engine.sceneA.add(seabirds.group);
   engine.sceneA.add(beachPalms.group);
 
@@ -342,6 +392,71 @@ function boot() {
     tabHidden = document.hidden;
   });
 
+  // Optical glass cards (drawn inside the same final pass as the ocean)
+  const glass = attachGlass(engine, { reducedMotion: profile.reducedMotion });
+  const plansBtn = document.getElementById('btn-plans');
+  const glassOff = qs.get('glass') === '0';
+  function setPlans(on) {
+    if (!plansEl) return;
+    plansEl.hidden = !on;
+    if (plansBtn) plansBtn.classList.toggle('active', on);
+    glass.setVisible(on && !glassOff);
+  }
+  if (plansBtn) plansBtn.addEventListener('click', () => setPlans(plansEl.hidden));
+  // ?plans=1, or <body data-plans="on"> for a page that should open on the plans
+  setPlans(qs.get('plans') === '1' || document.body.dataset.plans === 'on');
+
+  // Load the first view's models now, the rest after the first frames
+  const firstShot = director.getActiveShot();
+  (VIEW_SECTIONS[firstShot] || ALL_SECTIONS).forEach(releaseSection);
+  let restReleased = false;
+  function releaseRest() {
+    if (restReleased) return;
+    restReleased = true;
+    const go = () => ALL_SECTIONS.forEach(releaseSection);
+    if ('requestIdleCallback' in window) window.requestIdleCallback(go, { timeout: 1500 });
+    else setTimeout(go, 300);
+  }
+
+  // Hide model groups the current view doesn't use (kept on for a few seconds after a cut
+  // so the camera's glide between views never shows things popping)
+  const sectionGroups = { flowers: flowers.group, palms: beachPalms.group, yacht: sailboat.root, birds: seabirds.group };
+  const extraYachtGroups = [farBoatGroup];
+  const sectionSeenAt = {};
+  function updateSectionVisibility(shot, t) {
+    const need = VIEW_SECTIONS[shot] || ALL_SECTIONS;
+    need.forEach((k) => { sectionSeenAt[k] = t; });
+    ALL_SECTIONS.forEach((k) => {
+      const g = sectionGroups[k];
+      if (g) g.visible = sectionSeenAt[k] !== undefined && t - sectionSeenAt[k] < 5.0;
+    });
+    extraYachtGroups.forEach((g) => { g.visible = sectionGroups.yacht.visible; });
+  }
+
+  // Frame governor: dynamic resolution, then fall back to the still image if hopeless
+  let stopped = false;
+  const governor = createFrameGovernor({
+    targetFps: profile.isMobile ? 40 : 50,
+    startScale: qualityPreset.scale,
+    minScale: qualityKey === 'lightweight' ? 0.5 : 0.6,
+    maxScale: qualityKey === 'cinematic' ? 1.1 : 1.0,
+    onScale: (s) => {
+      engine.params.scale = s;
+      engine.allocTargets(window.innerWidth, window.innerHeight);
+    },
+    onSettled: () => {
+      if (!forced) saveMeasuredTier(qualityKey, { scale: governor.scale });
+    },
+    onGiveUp: () => {
+      if (forced) return; // testing a forced tier: keep running
+      const lower = qualityKey === 'cinematic' ? 'balanced' : qualityKey === 'balanced' ? 'lightweight' : 'static';
+      saveMeasuredTier(lower);
+      fadeInPoster();
+      stopped = true;
+    },
+  });
+  let framesDrawn = 0;
+
   let lastNow = performance.now();
   let fpsAccum = 0;
   let fpsFrames = 0;
@@ -350,6 +465,7 @@ function boot() {
   let elapsed = 0;
 
   function tick(now) {
+    if (stopped) return;
     requestAnimationFrame(tick);
     if (tabHidden) {
       lastNow = now;
@@ -363,15 +479,22 @@ function boot() {
 
     flowers.update(elapsed, dt);
     sailboat.update(elapsed, dt);
+    farBoats.forEach((b) => b.update(elapsed, dt));
     seabirds.update(elapsed, dt);
     beachPalms.update(elapsed);
     const camInfo = director.update(elapsed, dt);
+    updateSectionVisibility(camInfo.shot, elapsed);
+    if (plansEl && !plansEl.hidden && !glassOff) glass.update();
 
     const frame = engine.renderFrame(dt, {
       sprayIntensity: camInfo.sprayIntensity,
       activeShot: camInfo.shot,
     });
     latestWaterH = frame.waterH;
+    framesDrawn++;
+    if (framesDrawn === 3) fadeOutPoster();
+    if (framesDrawn === 10) releaseRest();
+    if (qs.get('governor') !== '0') governor.push(rawDt * 1000);
 
     fpsAccum += rawDt;
     fpsFrames += 1;
@@ -396,6 +519,7 @@ function boot() {
       frameMs: Number(displayMs.toFixed(1)),
       fftSize: engine.fftSize,
       quality: qualityKey,
+      renderScale: engine.params.scale,
       shot: director.getActiveShot(),
       underwater: camera.position.y < latestWaterH,
     }),
@@ -410,6 +534,8 @@ function boot() {
       refreshAllSliders();
     },
     defaults: DEFAULT_WORLD_PARAMS,
+    profile: { ...profile, tier: qualityKey, reasons: pick.reasons },
+    sections: () => ({ released: releasedSections(), visible: ALL_SECTIONS.filter((k) => sectionGroups[k]?.visible) }),
   };
 
   requestAnimationFrame(tick);

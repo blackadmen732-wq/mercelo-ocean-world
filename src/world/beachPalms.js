@@ -30,7 +30,7 @@ export function createBeachPalms() {
     return { ...s, root, phase: idx * 1.37 };
   });
 
-  loadCachedGLTF('./assets/models/palm.glb', { deferMs: 200 })
+  loadCachedGLTF('./assets/models/palm.glb', { section: 'palms' })
     .then((gltf) => {
       palms.forEach((p) => {
         const { root } = instantiateNormalized(gltf, {

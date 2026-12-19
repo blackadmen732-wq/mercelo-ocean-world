@@ -88,6 +88,28 @@ float waterDepthAt(vec2 p){
 `;
 
 const GL_NOISE = `
+// Sharp light web on shallow sand (cell-edge Worley, written for mercelo., no third-party code)
+float causticCells(vec2 p, float t){
+  vec2 ip = floor(p), fp = fract(p);
+  float f1 = 8.0, f2 = 8.0;
+  for (int j = -1; j <= 1; j++)
+  for (int i = -1; i <= 1; i++){
+    vec2 g = vec2(float(i), float(j));
+    vec2 h = vec2(fract(sin(dot(ip + g, vec2(127.1, 311.7))) * 43758.5453),
+                  fract(sin(dot(ip + g, vec2(269.5, 183.3))) * 43758.5453));
+    vec2 o = 0.5 + 0.42 * sin(t * (0.6 + h * 0.5) + 6.2831 * h);
+    float d = length(g + o - fp);
+    if (d < f1){ f2 = f1; f1 = d; } else if (d < f2){ f2 = d; }
+  }
+  return f2 - f1;
+}
+float causticWeb(vec2 p, float t, bool twoLayers){
+  vec2 w = p + 0.35 * vec2(sin(p.y * 1.3 + t * 0.7), cos(p.x * 1.1 - t * 0.6));
+  float e1 = exp(-causticCells(w, t) * 9.0);
+  if (!twoLayers) return e1;
+  float e2 = exp(-causticCells(w * 1.37 + 4.1, t * 1.21) * 9.0);
+  return e1 * 0.6 + e2 * 0.6 + e1 * e2 * 1.6;
+}
 float vhash(vec2 p){
   p = fract(p*vec2(123.34, 456.21));
   p += dot(p, p + 45.32);
@@ -135,7 +157,7 @@ float cumulusDensity(vec2 p, float t, float cloudAmt, bool fullDetail){
   vec2 wind = vec2(t * 0.007, -t * 0.004);
   vec2 q = p + wind;
   float w1 = fbm(q * 0.56 + vec2(2.3, -1.9), 3);
-  vec2 w = q + vec2(w1 - 0.5, 0.5 - w1) * 0.62;
+  vec2 w = q + vec2(w1 - 0.5, 0.5 - w1) * 0.30;
   float macro = fbm(w * 0.82, fullDetail ? 4 : 3);
   // Crisp inverted-ridge cauliflower cumulus towers
   float b1 = 1.0 - abs(vnoise(w * 2.25 + vec2(4.1, 1.7)) * 2.0 - 1.0);
@@ -143,7 +165,7 @@ float cumulusDensity(vec2 p, float t, float cloudAmt, bool fullDetail){
   float b3 = fullDetail ? vnoise(w * 11.2 + wind * 2.2) : 0.5;
   float puffs = b1 * 0.50 + b2 * 0.32 + b3 * 0.18;
   float coverage = mix(0.68, 0.39, cloudAmt);
-  float d = smoothstep(coverage, coverage + 0.16, macro * 0.70 + puffs * 0.40);
+  float d = smoothstep(coverage, coverage + 0.07, macro * 0.62 + puffs * 0.48);
   return d * cloudAmt;
 }
 
@@ -155,8 +177,8 @@ vec3 evalAtmosphericSky(vec3 dir, vec3 sunDir, float time, float cloudAmt, bool 
 
   // Rich dramatic twilight-to-amber sky gradient (calibrated for ACES Filmic saturation)
   vec3 zenithCol  = mix(vec3(0.022, 0.058, 0.20), vec3(0.07, 0.22, 0.56), highSun);
-  vec3 upperBlue  = mix(vec3(0.095, 0.135, 0.33), vec3(0.22, 0.44, 0.76), highSun);
-  vec3 coralMid   = mix(vec3(0.46,  0.145, 0.12), vec3(0.46, 0.62, 0.80), highSun);
+  vec3 upperBlue  = mix(vec3(0.20, 0.155, 0.24), vec3(0.22, 0.44, 0.76), highSun);
+  vec3 coralMid   = mix(vec3(0.58,  0.235, 0.075), vec3(0.46, 0.62, 0.80), highSun);
   vec3 amberHoriz = mix(vec3(0.96,  0.27,  0.03), vec3(0.76, 0.82, 0.88), highSun);
 
   vec3 col = mix(amberHoriz, coralMid, smoothstep(0.0, 0.14, y));
@@ -200,9 +222,9 @@ vec3 evalAtmosphericSky(vec3 dir, vec3 sunDir, float time, float cloudAmt, bool 
       float hg = hgPhaseSky(ct, 0.78) * 2.0 + hgPhaseSky(ct, 0.25) * 0.40;
 
       // Moody indigo-plum shadowed bellies contrasted against fiery golden-orange sunlit rims!
-      vec3 bellySunset = mix(vec3(0.050, 0.052, 0.145), vec3(0.24, 0.09, 0.13), sat(ct * 0.5 + 0.5));
+      vec3 bellySunset = mix(vec3(0.090, 0.060, 0.100), vec3(0.36, 0.15, 0.07), sat(ct * 0.5 + 0.5));
       vec3 bellyCol = mix(bellySunset, vec3(0.38, 0.44, 0.55), highSun);
-      vec3 bodyLit  = mix(vec3(1.35, 0.38, 0.05), vec3(1.25, 1.22, 1.18), highSun);
+      vec3 bodyLit  = mix(vec3(1.45, 0.52, 0.09), vec3(1.25, 1.22, 1.18), highSun);
       vec3 rimGold  = mix(vec3(3.10, 0.90, 0.06), vec3(2.40, 2.25, 1.95), highSun);
 
       float topMask = smoothstep(0.06, 0.40, dir.y);
@@ -959,7 +981,7 @@ void main(){
   // Fiery tangerine-amber corona tightly hugging the sun disc
   float coronaTight = exp(-ang * 26.0);
   float coronaMid   = exp(-ang * 7.8);
-  vec3 coronaCol = mix(vec3(1.85, 0.36, 0.008), vec3(1.6, 1.25, 0.78), highSun);
+  vec3 coronaCol = mix(vec3(1.95, 0.46, 0.010), vec3(1.6, 1.25, 0.78), highSun * highSun);
   col += coronaCol * (coronaTight * 0.58 + coronaMid * 0.22) * aboveHoriz;
 
   // Crisp glowing solar disc: fiery orange-red limb -> luminous molten-gold core (NEVER pale white!)
@@ -968,8 +990,11 @@ void main(){
   if (discMask > 0.001){
     float r = sat(ang / sunRadius);
     float center = sqrt(max(1.0 - r * r, 0.0));
-    vec3 rimCol  = mix(vec3(2.20, 0.24, 0.002), vec3(4.5, 3.2, 1.4), highSun);
-    vec3 coreCol = mix(vec3(3.15, 0.62, 0.006), vec3(8.0, 6.8, 4.8), highSun);
+    // ACES turns very bright values white, so a low sun stays in the range where it keeps
+    // its orange; the glow around it comes from bloom instead of raw brightness.
+    float hs2 = highSun * highSun;
+    vec3 rimCol  = mix(vec3(1.70, 0.30, 0.004), vec3(4.5, 3.2, 1.4), hs2);
+    vec3 coreCol = mix(vec3(2.10, 0.78, 0.040), vec3(8.0, 6.8, 4.8), hs2);
     vec3 sunDisc = mix(rimCol, coreCol, pow(center, 0.65));
     col = mix(col, sunDisc, discMask);
   }
@@ -1106,6 +1131,13 @@ void main(){
     float atten = exp(-depth * 0.12);
     vec3 causticTint = mix(vec3(1.55, 1.02, 0.42), vec3(0.45, 0.96, 0.88), smoothstep(2.2, 10.0, depth));
     col += alb * causticTint * cShape * atten * 2.85;
+    // Fine, sharp light web like real shallows (fades out with depth and when too small on screen)
+    float cFoot = max(length(dFdx(vW.xz)), length(dFdy(vW.xz)));
+    float webFade = (1.0 - smoothstep(0.06, 0.22, cFoot)) * (1.0 - smoothstep(0.6, 7.0, depth)) * smoothstep(0.02, 0.25, depth);
+    if (webFade > 0.01){
+      float web = causticWeb(vW.xz * 1.6, uTime * 1.1, ${FAST_SKY ? 'false' : 'true'});
+      col += alb * causticTint * web * webFade * 1.9 * (0.55 + 0.45 * cShape);
+    }
     // Smoothly blend deep offshore floor into deep ocean scatter so no boundary seam ever appears
     float deepFade = smoothstep(8.0, 22.0, depth);
     col = mix(col, vec3(0.010, 0.042, 0.062), deepFade);
@@ -1273,9 +1305,15 @@ void main(){
   if (wd < -0.18 && uUnderwater < 0.5) discard;
 
   /* ---- Smooth distance-filtered FFT + Breaking Surf Normals ---- */
-  float n0 = 1.0 - smoothstep(2600.0, 10500.0, dist);
-  float n1 = 1.0 - smoothstep( 320.0,  1800.0, dist);
-  float n2 = 1.0 - smoothstep(  24.0,   160.0, dist);
+  // Fade each wave layer once one screen pixel covers more than ~1 of its texels.
+  // Distance alone missed grazing angles, which caused the crawling stripes mid-frame.
+  float pixFoot = max(length(dFdx(vW.xz)), length(dFdy(vW.xz)));
+  float aa0 = 1.0 - smoothstep(0.8, 2.6, pixFoot / (uL0 / ${N}.0));
+  float aa1 = 1.0 - smoothstep(0.8, 2.6, pixFoot / (uL1 / ${N}.0));
+  float aa2 = 1.0 - smoothstep(0.8, 2.6, pixFoot / (uL2 / ${N}.0));
+  float n0 = (1.0 - smoothstep(2600.0, 10500.0, dist)) * aa0;
+  float n1 = (1.0 - smoothstep( 320.0,  1800.0, dist)) * aa1;
+  float n2 = (1.0 - smoothstep(  24.0,   160.0, dist)) * aa2;
   vec4 dv = texture(uV0, vW.xz/uL0) * n0
           + texture(uV1, vW.xz/uL1) * n1
           + texture(uV2, vW.xz/uL2) * n2;
@@ -1304,7 +1342,7 @@ void main(){
   float facing = dot(V, N);
 
   float rough = clamp(
-    0.017 + 0.085*(1.0 - n2) + 0.12*(1.0 - n1) + smoothstep(300.0, 2800.0, dist)*0.16,
+    0.017 + 0.085*(1.0 - n2) + 0.12*(1.0 - n1) + 0.10*(1.0 - aa0) + smoothstep(300.0, 2800.0, dist)*0.16,
     0.017,
     0.38
   );
@@ -1438,6 +1476,22 @@ void main(){
     // Subtle dark turbulent trough edge right in front of breaking rollers for 3D depth!
     float breakerShadow = 1.0 - surf.breaking * smoothstep(0.92, 0.98, surf.phase) * 0.25;
     col = (mix(refracted + sssCol, refl, F) * breakerShadow) + spec * (1.0 - foam * 0.72);
+    // Tiny star glints: little facets that catch the sun for a moment (the sparkle in the
+    // reference photos). Bloom turns the brightest ones into soft star points.
+    if (dist < 70.0 && uUnderwater < 0.5){
+      float cell = 0.09 + dist * 0.004;
+      float glFoot = max(length(dFdx(vW.xz)), length(dFdy(vW.xz)));
+      float glVis = 1.0 - smoothstep(cell * 0.6, cell * 1.6, glFoot);
+      vec2 gc = floor(vW.xz / cell);
+      float tick = floor(uTime * 7.0 + vhash(gc) * 7.0);
+      float g = vhash(gc + tick * 0.173);
+      vec2 gp = fract(vW.xz / cell) - 0.5 - (vec2(vhash(gc + 3.7), vhash(gc + 9.1)) - 0.5) * 0.5;
+      float dotShape = smoothstep(0.22, 0.0, length(gp)); // round point, not a square cell
+      // Broad sun lobe so glints gather around the glitter path but also scatter wider
+      float lobe = pow(sat(dot(reflect(-V, N), uSunDir)), 6.0);
+      float glint = smoothstep(0.985, 1.0, g) * dotShape * lobe * glVis * (1.0 - foam) * (1.0 - smoothstep(40.0, 70.0, dist));
+      col += specTint * glint * 9.0 * uGlitter;
+    }
     // Blend frothy foam semi-translucently so underlying water depth & golden sparkle stay alive!
     col = mix(col, foamLit, foam * 0.88);
 
@@ -1525,6 +1579,8 @@ void main(){
   let mainRT = null;
   let bloomRT = [];
 
+  let finalPassRef = null;
+  let lastW = 1, lastH = 1;
   function allocTargets(w, h) {
     RW = Math.max(2, Math.round(w * P.scale));
     RH = Math.max(2, Math.round(h * P.scale));
@@ -1544,6 +1600,8 @@ void main(){
       }
     }
     renderer.setSize(w, h, false);
+    if (finalPassRef) finalPassRef.u.uScreen.value.set(w, h);
+    lastW = w; lastH = h;
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     oceanU.uResolution.value.set(RW, RH);
@@ -1629,6 +1687,27 @@ uniform sampler2D uScene, uBloom, uDepth;
 uniform vec2 uTexel, uSunScreen;
 uniform float uExposure, uBloomStr, uUnder, uUWDensity, uTime, uVignette, uDroplets, uSunVis;
 uniform vec3 uUWColor;
+// Optical glass panels (subscription cards). Rects are in canvas CSS pixels, origin bottom-left.
+uniform int uGlassCount;
+uniform vec4 uGlassRect[6];
+uniform float uGlassRadius[6];
+uniform float uGlassPress[6];
+uniform vec2 uScreen;
+uniform vec4 uRipple;        // x, y (px), start time (s), strength
+uniform float uGlassTime;
+uniform vec3 uGlassSun;      // live sun colour from the ocean engine
+uniform float uGlassDispersion;
+
+float sdRoundBox(vec2 p, vec2 b, float r){
+  vec2 q = abs(p) - b + r;
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+float glassSD(int i, vec2 px){
+  vec4 R = uGlassRect[i];
+  vec2 c = R.xy + R.zw * 0.5;
+  float shrink = 1.0 - 0.02 * uGlassPress[i];
+  return sdRoundBox(px - c, R.zw * 0.5 * shrink, uGlassRadius[i]);
+}
 layout(location=0) out vec4 oC;
 
 vec3 aces(vec3 x){
@@ -1659,14 +1738,82 @@ vec2 dropletOffset(vec2 uv, float strength){
   return d * mask * strength * 0.065;
 }
 
+vec3 sceneTap(vec2 uv){
+  vec3 c = texture(uScene, uv).rgb * 0.4;
+  c += (texture(uScene, uv + vec2( uTexel.x,  uTexel.y)*0.75).rgb
+      + texture(uScene, uv + vec2(-uTexel.x,  uTexel.y)*0.75).rgb
+      + texture(uScene, uv + vec2( uTexel.x, -uTexel.y)*0.75).rgb
+      + texture(uScene, uv + vec2(-uTexel.x, -uTexel.y)*0.75).rgb) * 0.15;
+  return c;
+}
+
 void main(){
   vec2 dropUv = clamp(vUv + dropletOffset(vUv, uDroplets), vec2(0.001), vec2(0.999));
 
-  vec3 col = texture(uScene, dropUv).rgb * 0.4;
-  col += (texture(uScene, dropUv + vec2( uTexel.x,  uTexel.y)*0.75).rgb
-        + texture(uScene, dropUv + vec2(-uTexel.x,  uTexel.y)*0.75).rgb
-        + texture(uScene, dropUv + vec2( uTexel.x, -uTexel.y)*0.75).rgb
-        + texture(uScene, dropUv + vec2(-uTexel.x, -uTexel.y)*0.75).rgb) * 0.15;
+  /* ---- Clear optical glass: the panel centre passes the world straight through;
+     a curved bevel near the edge bends it, splits colour a hair, and catches the real sun. ---- */
+  vec2 px = vUv * uScreen;
+  float gEdge = 0.0, gInside = 0.0, gShadow = 0.0, gSpec = 0.0;
+  vec2 gOff = vec2(0.0);
+  for (int i = 0; i < 6; i++){
+    if (i >= uGlassCount) break;
+    // cheap box reject before any rounded-box maths
+    vec4 Rb = uGlassRect[i];
+    if (px.x < Rb.x - 28.0 || px.x > Rb.x + Rb.z + 28.0 || px.y < Rb.y - 34.0 || px.y > Rb.y + Rb.w + 28.0) continue;
+    float d = glassSD(i, px);
+    if (d > 28.0) continue;
+    if (d > 0.0){
+      // soft contact shadow just outside and below the panel
+      float ds = glassSD(i, px + vec2(0.0, 6.0));
+      gShadow = max(gShadow, (1.0 - smoothstep(0.0, 22.0, ds)) * step(0.0, ds) * 0.16);
+      continue;
+    }
+    gInside = 1.0;
+    float bevel = 14.0;
+    float age = uGlassTime - uRipple.z;
+    bool rippling = uRipple.w > 0.0 && age > 0.0 && age < 1.6;
+    if (d < -bevel && !rippling) continue; // flat clear centre: nothing to bend
+    vec2 g = normalize(vec2(glassSD(i, px + vec2(1.0, 0.0)) - glassSD(i, px - vec2(1.0, 0.0)),
+                            glassSD(i, px + vec2(0.0, 1.0)) - glassSD(i, px - vec2(0.0, 1.0))) + 1e-5);
+    float t = sat(-d / bevel);          // 0 at the rim, 1 where the flat centre starts
+    float lens = (1.0 - t) * (1.0 - t); // curved bevel profile
+    gOff += -g * lens * 16.0;           // bend toward the inside like thick glass
+    // press ripple travels outward from the touch point and fades
+    if (rippling){
+      vec2 rd = px - uRipple.xy;
+      float rr = length(rd);
+      float wave = sin(rr * 0.09 - age * 13.0) * exp(-age * 2.6) * exp(-rr * 0.006) * uRipple.w;
+      gOff += (rd / max(rr, 1.0)) * wave * 5.0;
+    }
+    gEdge = max(gEdge, lens);
+    // sun highlight on the bevel that faces the sun's position on screen
+    vec2 toSun = normalize(uSunScreen * uScreen - px + 1e-4);
+    gSpec += pow(sat(dot(g, toSun)), 10.0) * pow(1.0 - t, 5.0);
+    // hairline Fresnel rim all the way round
+    gSpec += smoothstep(-1.6, -0.2, d) * 0.35;
+  }
+
+  vec3 col;
+  if (gInside > 0.0 && gEdge > 0.002){
+    vec2 o = gOff / uScreen;
+    float disp = uGlassDispersion * gEdge;
+    if (disp > 0.001){
+      col = vec3(texture(uScene, clamp(dropUv + o * (1.0 + disp), 0.001, 0.999)).r,
+                 texture(uScene, clamp(dropUv + o, 0.001, 0.999)).g,
+                 texture(uScene, clamp(dropUv + o * (1.0 - disp), 0.001, 0.999)).b);
+    } else {
+      col = texture(uScene, clamp(dropUv + o, 0.001, 0.999)).rgb;
+    }
+    // Fresnel: the bevel reflects a little of the sky above; the centre stays clear
+    vec3 reflSky = texture(uScene, clamp(vec2(dropUv.x, 0.92), 0.001, 0.999)).rgb;
+    col = mix(col, reflSky * 1.1 + uGlassSun * 0.08, gEdge * 0.22);
+    col += uGlassSun * gSpec * 0.9;
+  } else if (gInside > 0.0){
+    col = sceneTap(dropUv) + uGlassSun * gSpec * 0.9; // clear centre: the world, untouched
+  } else {
+    col = sceneTap(dropUv);
+    col *= 1.0 - gShadow;
+  }
 
   if (any(isnan(col)) || any(isinf(col))) col = vec3(0.0);
 
@@ -1686,6 +1833,13 @@ void main(){
   col += texture(uBloom, dropUv).rgb * uBloomStr;
   col *= uExposure;
   col = aces(max(col, vec3(0.0)));
+  // Golden-hour grade: ACES greys out warm colours, so put back saturation and a
+  // soft contrast curve, with warmth in the highlights and a hint of teal in shadows.
+  float lumG = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  col = mix(vec3(lumG), col, 1.14);
+  col = mix(col, col * col * (3.0 - 2.0 * col), 0.35);
+  col *= mix(vec3(0.97, 1.00, 1.03), vec3(1.05, 0.99, 0.90), smoothstep(0.15, 0.85, lumG));
+  col = clamp(col, 0.0, 1.0);
 
   vec2 q = vUv - 0.5;
   col *= 1.0 - uVignette * dot(q, q) * 1.05;
@@ -1698,10 +1852,21 @@ void main(){
       uExposure: { value: P.exposure }, uBloomStr: { value: ENABLE_BLOOM ? P.bloom : 0.0 },
       uUnder: { value: 0 }, uUWDensity: { value: 0.072 }, uTime: { value: 0 },
       uVignette: { value: 0.24 }, uDroplets: { value: 0 }, uSunVis: { value: 0 },
+      uGlassCount: { value: 0 },
+      uGlassRect: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) },
+      uGlassRadius: { value: new Array(6).fill(24) },
+      uGlassPress: { value: new Array(6).fill(0) },
+      uScreen: { value: new THREE.Vector2(1, 1) },
+      uRipple: { value: new THREE.Vector4(0, 0, -10, 0) },
+      uGlassTime: { value: 0 },
+      uGlassSun: { value: new THREE.Vector3(1, 0.7, 0.4) },
+      uGlassDispersion: { value: qualityPreset.key === 'lightweight' ? 0.0 : 0.045 },
       uUWColor: { value: new THREE.Vector3(0.03, 0.24, 0.29) },
       uNear: { value: camera.near }, uFar: { value: camera.far },
     }
   );
+  finalPassRef = finalPass;
+
 
   for (let c = 0; c < CASC; c++) {
     oceanU['uD' + c].value = resRT[c].textures[0];
@@ -1897,6 +2062,10 @@ void main(){
     finalPass.u.uExposure.value = adaptedExposure;
     finalPass.u.uTime.value = simTime;
     finalPass.u.uDroplets.value = dropletStrength;
+    finalPass.u.uGlassTime.value = performance.now() * 0.001;
+    // Glass takes its highlight colour from the same sun the ocean uses (turquoise underwater)
+    if (underwater) finalPass.u.uGlassSun.value.set(0.35, 0.85, 0.80);
+    else finalPass.u.uGlassSun.value.set(sunColor.x, sunColor.y, sunColor.z).multiplyScalar(0.9);
     finalPass.to(null);
 
     return { underwater, waterH, simTime, fftSize: N };
@@ -1914,6 +2083,21 @@ void main(){
     fftSize: N,
     allocTargets,
     renderFrame,
+    /** rects: [{x, y, w, h, r, press}] in CSS px from the top-left of the canvas */
+    setGlass(rects) {
+      const u = finalPass.u;
+      const n = Math.min(6, rects.length);
+      u.uGlassCount.value = n;
+      for (let i = 0; i < n; i++) {
+        const r = rects[i];
+        u.uGlassRect.value[i].set(r.x, lastH - r.y - r.h, r.w, r.h);
+        u.uGlassRadius.value[i] = r.r ?? 24;
+        u.uGlassPress.value[i] = r.press ?? 0;
+      }
+    },
+    glassRipple(x, y, strength = 1) {
+      finalPass.u.uRipple.value.set(x, lastH - y, performance.now() * 0.001, strength);
+    },
     setParam(key, value) {
       if (!(key in P)) return;
       P[key] = value;
