@@ -61,7 +61,7 @@ export function createFlowerSystem(sunDir, ripplePool, quality) {
   });
 
   // Load real Sketchfab CC-BY Hawaiian Plumeria (`plumeria.glb`)
-  loadCachedGLTF('/assets/models/plumeria.glb')
+  loadCachedGLTF('./assets/models/plumeria.glb')
     .then((gltf) => {
       flowers
         .filter((f) => f.kind === 'plumeria')
@@ -87,7 +87,7 @@ export function createFlowerSystem(sunDir, ripplePool, quality) {
     .catch((err) => console.warn('Sketchfab plumeria.glb load warning:', err));
 
   // Load real Sketchfab CC-BY Sculpted Lilies (`lilies.glb`)
-  loadCachedGLTF('/assets/models/lilies.glb')
+  loadCachedGLTF('./assets/models/lilies.glb')
     .then((gltf) => {
       flowers
         .filter((f) => f.kind === 'lilies')

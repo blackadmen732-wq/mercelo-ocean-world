@@ -101,8 +101,8 @@ async function bootstrap() {
   // breaking amber barrel, foam, spray, Plumeria/Lilies, teak Yacht, Seagulls & underwater reef!)
   const sunDir = new THREE.Vector3(-0.34, 0.155, -0.928).normalize();
   const SKY_PRESETS = [
-    { id: 'cumulus', label: 'Cumulus Gold', url: '/assets/sunset_puresky_2k.hdr', yaw: 2.08 },
-    { id: 'deep',    label: 'Deep Sunset',  url: '/assets/golden_sunset_2k.hdr', yaw: 1.85 },
+    { id: 'cumulus', label: 'Cumulus Gold', url: './assets/sunset_puresky_2k.hdr', yaw: 2.08 },
+    { id: 'deep',    label: 'Deep Sunset',  url: './assets/golden_sunset_2k.hdr', yaw: 1.85 },
   ];
   let skyIndex = 0;
 
@@ -116,10 +116,10 @@ async function bootstrap() {
   const detailTexture = createOceanDetailTexture(256);
 
   const texLoader = new THREE.TextureLoader();
-  const sandDiffuseTex = texLoader.load('/assets/coast_sand_diff.jpg');
+  const sandDiffuseTex = texLoader.load('./assets/coast_sand_diff.jpg');
   sandDiffuseTex.wrapS = sandDiffuseTex.wrapT = THREE.RepeatWrapping;
   sandDiffuseTex.colorSpace = THREE.SRGBColorSpace;
-  const sandNormalTex = texLoader.load('/assets/coast_sand_nor.jpg');
+  const sandNormalTex = texLoader.load('./assets/coast_sand_nor.jpg');
   sandNormalTex.wrapS = sandNormalTex.wrapT = THREE.RepeatWrapping;
 
   let currentQualityKey = detectDefaultQuality();

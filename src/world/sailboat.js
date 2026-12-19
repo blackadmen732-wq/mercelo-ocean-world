@@ -14,7 +14,7 @@ export function createSailboat(sunDir, wakeTrail) {
   root.add(modelHolder);
 
   // Load real Sketchfab CC-BY Teak Sailing Yacht (`yacht.glb`, 935 KB Draco+WebP) progressively
-  loadCachedGLTF('/assets/models/yacht.glb', { deferMs: 300 })
+  loadCachedGLTF('./assets/models/yacht.glb', { deferMs: 300 })
     .then((gltf) => {
       const { root: yachtRoot } = instantiateNormalized(gltf, {
         targetSize: 12.8, // Realistic ~12.8m luxury day-sailer height/length extent

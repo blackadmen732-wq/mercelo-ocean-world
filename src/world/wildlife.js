@@ -37,7 +37,7 @@ export function createWildlifeSystem(sunDir, ripplePool, quality) {
   }
 
   // Load real Sketchfab CC-BY animated coastal Seagull (`seagull.glb`)
-  loadCachedGLTF('/assets/models/seagull.glb')
+  loadCachedGLTF('./assets/models/seagull.glb')
     .then((gltf) => {
       birdSlots.forEach((slot, idx) => {
         const { root, animations } = instantiateNormalized(gltf, {

@@ -35,7 +35,7 @@ export function createUnderwaterReef(quality) {
     { x:  7.8, z:  2.2, size: 3.8, rotY: 4.9 },
   ];
 
-  loadCachedGLTF('/assets/models/coast_rocks_01.glb', { deferMs: 250 })
+  loadCachedGLTF('./assets/models/coast_rocks_01.glb', { deferMs: 250 })
     .then((gltf) => {
       ROCK_PLACES.forEach((p) => {
         const { root } = instantiateNormalized(gltf, {
@@ -60,7 +60,7 @@ export function createUnderwaterReef(quality) {
     { x:  5.2, z:  1.6, size: 1.35, rotY: 5.0 },
   ];
 
-  loadCachedGLTF('/assets/models/coral.glb', { deferMs: 150 })
+  loadCachedGLTF('./assets/models/coral.glb', { deferMs: 150 })
     .then((gltf) => {
       CORAL_PLACES.forEach((p) => {
         const { root } = instantiateNormalized(gltf, {
@@ -82,7 +82,7 @@ export function createUnderwaterReef(quality) {
     { cx: -2.2, cz: -0.5, y: -4.6, r: 4.2, spd: -0.18, phase: 2.2, size: 3.9 },
   ];
 
-  loadCachedGLTF('/assets/models/fish_school.glb', { deferMs: 100 })
+  loadCachedGLTF('./assets/models/fish_school.glb', { deferMs: 100 })
     .then((gltf) => {
       SCHOOL_ORBITS.forEach((orb, idx) => {
         const { root, animations } = instantiateNormalized(gltf, {
