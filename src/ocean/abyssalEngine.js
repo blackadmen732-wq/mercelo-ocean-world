@@ -1076,6 +1076,10 @@ void main(){
       uSandDiff: { value: sandDiffuseTex },
       uSandNor: { value: sandNormalTex },
       uTime: { value: 0 },
+      // Palm shadows and ambient occlusion baked in Blender (R/G: shadow at two sun angles, B: AO)
+      uBake: { value: null },
+      uBakeRect: { value: new THREE.Vector4(0, 0, 1, 1) },
+      uBakeSel: { value: new THREE.Vector3(0, 0, 0) },
     },
     vertexShader: `${GL_HEAD}
 in vec3 position;
@@ -1092,8 +1096,10 @@ void main(){
 in vec3 vW;
 in vec3 vN;
 uniform vec3 uCamPos, uSunColor;
-uniform sampler2D uDeriv1, uDeriv2, uSandDiff, uSandNor;
+uniform sampler2D uDeriv1, uDeriv2, uSandDiff, uSandNor, uBake;
 uniform float uL1, uL2, uTime;
+uniform vec4 uBakeRect;
+uniform vec3 uBakeSel; // x: weight of R shadow, y: weight of G shadow, z: AO strength
 layout(location=0) out vec4 oC;
 
 vec2 slopeAt(vec2 p){
@@ -1139,6 +1145,18 @@ void main(){
   float ndl = sat(dot(N, effSunDir) * 0.72 + 0.28);
   vec3 directSun = (uSunColor * 0.52 + vec3(0.55, 0.36, 0.16)) * ndl;
   vec3 skyIrrad  = sampleSky(vec3(0.0, 1.0, 0.0), 0.9) * 0.72 + vec3(0.36, 0.24, 0.14);
+  float bakedShadow = 1.0, bakedAO = 1.0;
+  if (uBakeSel.x + uBakeSel.y + uBakeSel.z > 0.0){
+    vec2 buv = (vW.xz - uBakeRect.xy) / uBakeRect.zw;
+    if (buv.x > 0.0 && buv.x < 1.0 && buv.y > 0.0 && buv.y < 1.0){
+      vec3 bk = texture(uBake, buv).rgb;
+      float sel = uBakeSel.x + uBakeSel.y;
+      if (sel > 0.0) bakedShadow = mix(1.0, (bk.r * uBakeSel.x + bk.g * uBakeSel.y) / sel, min(sel, 1.0));
+      bakedAO = mix(1.0, bk.b, uBakeSel.z);
+    }
+  }
+  directSun *= bakedShadow;
+  skyIrrad *= bakedAO;
   vec3 col = alb * (directSun * 0.88 + skyIrrad * 0.78);
 
   if (vW.y >= -0.05){
@@ -1164,7 +1182,7 @@ void main(){
   } else {
     // Bright shallow tropical seabed with dancing golden refracted-ray FFT caustics!
     float depth = -vW.y;
-    float c = causticTerm(vW);
+    float c = causticTerm(vW) * mix(0.35, 1.0, bakedShadow);
     float cShape = pow(smoothstep(0.92, 2.45, c), 1.38);
     float atten = exp(-depth * 0.12);
     vec3 causticTint = mix(vec3(1.55, 1.02, 0.42), vec3(0.45, 0.96, 0.88), smoothstep(2.2, 10.0, depth));
@@ -2161,6 +2179,14 @@ void main(){
     allocTargets,
     renderFrame,
     setGrade(golden) { finalPass.u.uGolden.value = golden; },
+    /** Baked palm shadows / AO from Blender: tex, rect {x0,z0,w,d}, sel [shadowR, shadowG, ao] */
+    setBakedLight(tex, rect) {
+      seabedMat.uniforms.uBake.value = tex;
+      if (rect) seabedMat.uniforms.uBakeRect.value.set(rect.x0, rect.z0, rect.w, rect.d);
+    },
+    setBakeSel(r, g, ao) {
+      seabedMat.uniforms.uBakeSel.value.set(seabedMat.uniforms.uBake.value ? r : 0, seabedMat.uniforms.uBake.value ? g : 0, seabedMat.uniforms.uBake.value ? ao : 0);
+    },
     setFlash(amount, color) {
       finalPass.u.uFlash.value = amount;
       if (color) finalPass.u.uFlashColor.value.set(color[0], color[1], color[2]);

@@ -11,6 +11,7 @@
  * golden:     0 = neutral camera grade, 1 = golden-hour grade
  * params:     water and light settings for this set
  * sections:   which model groups this set shows
+ * bake:       [shadow at the high sun, shadow at the mid sun, AO] from the Blender bake
  * cut:        'light' or 'water' (how the cut into this set is hidden)
  */
 
@@ -38,6 +39,7 @@ export const SETS = [
     golden: 0,
     params: { ...DAY_WATER, clarity: 2.1, amplitude: 0.55, choppiness: 1.1, surfHeight: 0.35, foamAmount: 0.4 },
     sections: ['palms'],
+    bake: [1, 0, 1],
     cut: 'light',
   },
   {
@@ -63,6 +65,7 @@ export const SETS = [
     golden: 0,
     params: { ...DAY_WATER, clarity: 1.8, amplitude: 0.8, surfHeight: 0.8, foamAmount: 0.8, exposure: 0.86 },
     sections: ['palms'],
+    bake: [1, 0, 1],
     cut: 'light',
   },
   {
@@ -75,6 +78,20 @@ export const SETS = [
     golden: 0,
     params: { ...DAY_WATER, amplitude: 0.9, surfHeight: 1.0, foamAmount: 1.2 },
     sections: ['palms'],
+    bake: [0, 1, 1],
+    cut: 'light',
+  },
+  {
+    id: 'palmshade',
+    label: 'Palm shade',
+    shot: 'palmshade',
+    sky: 'day',
+    photoSunAz: 86,
+    sun: { elev: 38, azim: 240 },
+    golden: 0,
+    params: { ...DAY_WATER, exposure: 0.95 },
+    sections: ['palms'],
+    bake: [0, 1, 1],
     cut: 'light',
   },
   {
@@ -152,6 +169,7 @@ export const SETS = [
     golden: 1,
     params: {},
     sections: ['palms'],
+    bake: [0, 0, 1],
     cut: 'light',
   },
 ];

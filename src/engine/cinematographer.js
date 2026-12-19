@@ -221,6 +221,18 @@ export function createCinematographer(camera, { getSailboatPos, getWaterHeight }
       return;
     }
 
+    if (shot === 'palmshade') {
+      // Palm shadows on the sand (your photo): standing in the palm grove, looking down the
+      // beach with the fronds' shadows lying across the sand
+      const z0 = -20.0 + Math.sin(time * 0.045) * 3.0;
+      const sx = shoreXAt(z0);
+      const gx = sx + 21.0;
+      outPos.set(gx, beachHeightAt(gx, z0) + 1.7, z0 + 8.0);
+      outTarget.set(sx + 12.0, beachHeightAt(sx + 12.0, z0 - 8.0), z0 - 8.0);
+      desiredFov = 52 + fovPad;
+      return;
+    }
+
     if (shot === 'aerial') {
       // Palms over the reef (your photo): high top-down over the treeline and the turquoise shallows
       const z0 = -22.0 + Math.sin(time * 0.04) * 8.0;

@@ -9,6 +9,7 @@ import { createBeachPalms } from './world/beachPalms.js';
 import { createFloatingLilies } from './world/lilies.js';
 import { createReef } from './world/reef.js';
 import { SETS, SET_BY_ID } from './sets/sets.js';
+import { BAKE_REGION } from './world/bakeRegion.js';
 import { createCinematographer } from './engine/cinematographer.js';
 import { getAssetLoadStatus, releaseSection, releasedSections } from './engine/assetPipeline.js';
 import { probeDevice, pickTier, createFrameGovernor, saveMeasuredTier } from './engine/deviceProfile.js';
@@ -202,6 +203,25 @@ function boot() {
       new RGBELoader().setDataType(THREE.FloatType).load(`./assets/sky/${sky.file}_${res}.hdr`, (tex) => {
         tex.mapping = THREE.EquirectangularReflectionMapping;
         tex.colorSpace = THREE.LinearSRGBColorSpace;
+        // The files hold only the sky's upper half (the ocean hides the rest, and it halves the
+        // download). Rebuild the full panorama: the lower half is the horizon colour, darkened.
+        if (tex.image.width === tex.image.height * 4) {
+          const w = tex.image.width, h = tex.image.height, src = tex.image.data;
+          const full = new src.constructor(w * h * 2 * 4);
+          full.set(src);
+          const avg = [0, 0, 0];
+          for (let y = h - 4; y < h; y++) for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++) avg[c] += src[(y * w + x) * 4 + c];
+          for (let c = 0; c < 3; c++) avg[c] /= 4 * w;
+          for (let y = h; y < 2 * h; y++) {
+            const k = 0.55 * (1 - ((y - h) / h) * 0.6);
+            for (let x = 0; x < w; x++) {
+              const o = (y * w + x) * 4;
+              full[o] = avg[0] * k; full[o + 1] = avg[1] * k; full[o + 2] = avg[2] * k; full[o + 3] = 1;
+            }
+          }
+          tex.image = { data: full, width: w, height: h * 2 };
+          tex.needsUpdate = true;
+        }
         // Find the photo's sun (brightest texel)
         const { data, width, height } = tex.image;
         let best = -1, bi = 0;
@@ -239,13 +259,28 @@ function boot() {
     Object.entries(set.params || {}).forEach(([k, v]) => engine.setParam(k, v));
     engine.params.scatter.set(set.scatter || '#052a38');
     engine.setGrade(set.golden || 0);
+    engine.setBakeSel(...(set.bake || [0, 0, 0]));
     director.setMode(set.shot, true);
     updateSectionVisibility(set);
     refreshAllSliders();
   }
 
+  // Palm shadows and AO baked in Blender; loads with the first set that shows palms
+  let bakeRequested = false;
+  function loadBake() {
+    if (bakeRequested) return;
+    bakeRequested = true;
+    new THREE.TextureLoader().load('./assets/bake/palm_light.webp', (tex) => {
+      tex.colorSpace = THREE.NoColorSpace;
+      tex.anisotropy = 4;
+      engine.setBakedLight(tex, BAKE_REGION);
+      engine.setBakeSel(...(currentSet.bake || [0, 0, 0]));
+    });
+  }
+
   function preloadSet(set) {
     if (!set) return;
+    if (set.bake) loadBake();
     loadSky(set.sky);
     (set.sections || []).forEach(releaseSection);
   }
