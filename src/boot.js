@@ -15,7 +15,7 @@ if (pick.tier === 'static') {
   const hud = document.getElementById('world-hud');
   if (hud) hud.style.display = 'none';
   const plans = document.getElementById('plans');
-  if (plans && qs.get('plans') === '1') plans.hidden = false;
+  if (plans && (qs.get('plans') === '1' || document.body.dataset.plans === 'on')) plans.hidden = false;
   window.__world = { mode: 'static', reasons: pick.reasons };
 } else {
   import('./main.js');

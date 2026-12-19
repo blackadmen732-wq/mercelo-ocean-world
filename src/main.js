@@ -101,7 +101,7 @@ function boot() {
   const forced = qs.get('quality');
   const pick = pickTier(profile, { forced: forced && (QUALITY_PRESETS[forced] || forced === 'static') ? forced : null });
   const plansEl = document.getElementById('plans');
-  if (qs.get('plans') === '1' && plansEl) plansEl.hidden = false;
+  if ((qs.get('plans') === '1' || document.body.dataset.plans === 'on') && plansEl) plansEl.hidden = false;
   if (pick.tier === 'static') {
     showPosterOnly(pick.reasons.join('; '));
     return;
@@ -403,7 +403,8 @@ function boot() {
     glass.setVisible(on && !glassOff);
   }
   if (plansBtn) plansBtn.addEventListener('click', () => setPlans(plansEl.hidden));
-  setPlans(qs.get('plans') === '1');
+  // ?plans=1, or <body data-plans="on"> for a page that should open on the plans
+  setPlans(qs.get('plans') === '1' || document.body.dataset.plans === 'on');
 
   // Load the first view's models now, the rest after the first frames
   const firstShot = director.getActiveShot();
