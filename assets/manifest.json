@@ -1,5 +1,5 @@
 {
-  "project": "mercelo. Living Ocean World (Background Preview v2 — Real GPU FFT)",
+  "project": "mercelo. Living Ocean & Golden Beach World (v3 — Real GPU FFT + Breaking Surf)",
   "updated": "2026-12-19",
   "engineCredits": [
     {
@@ -7,10 +7,26 @@
       "author": "squall01337",
       "source": "https://github.com/squall01337/abyssal-ocean",
       "license": "MIT",
-      "role": "3-cascade Cooley-Tukey GPU WebGL2 FFT (JONSWAP + TMA + Donelan-Banner), Jacobian persistent foam, refracted seabed caustics, underwater Snell's window, SSR"
+      "role": "3-cascade Cooley-Tukey GPU WebGL2 FFT, Jacobian persistent foam, refracted seabed caustics, underwater Snell's window, SSR"
+    },
+    {
+      "name": "Ocean Water Lab — Breaking Surf (water_surf.glsl)",
+      "author": "rahulbhola877",
+      "source": "https://github.com/rahulbhola877/ocean-water-lab",
+      "license": "MIT",
+      "role": "Green's-law shoreline shoaling, leaning breaking surf waves, and directionally-streaked organic breaker lace foam"
     }
   ],
   "assets": [
+    {
+      "id": "palm",
+      "path": "./assets/models/palm.glb",
+      "source": "Sketchfab",
+      "uid": "26e787f2ff2e4c0fb004c3b0210805a3",
+      "title": "Coconut Palm (486 KB Draco + 512px WebP)",
+      "license": "CC-BY 4.0",
+      "commercialUse": true
+    },
     {
       "id": "plumeria",
       "path": "./assets/models/plumeria.glb",
