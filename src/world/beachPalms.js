@@ -3,13 +3,13 @@ import { loadCachedGLTF, instantiateNormalized } from '../engine/assetPipeline.j
 import { shoreXAt, beachHeightAt } from '../ocean/abyssalEngine.js';
 
 /**
- * Graceful Tropical Coconut Palms lining the curved golden coastal beach dunes
- * Uses real Sketchfab CC-BY `palm.glb` (486 KB Draco + WebP), gently swaying in the sea breeze.
+ * Tropical Coconut Palms lining the curved golden coastal beach dunes (v4)
+ * Uses Sketchfab CC-BY `palm.glb` (486 KB Draco + WebP) with realistic sunlit golden-green
+ * backlit frond translucency & PMREM environment reflections (never dark flat silhouettes!).
  */
 export function createBeachPalms() {
   const group = new THREE.Group();
 
-  // Place 7 leaning palms organically along the upper golden sand dunes behind the wet swash zone
   const SPECS = [
     { z:   4.0, offset: 14.5, height: 11.5, yaw: 1.8, lean: 0.14 },
     { z:  -5.5, offset: 18.0, height: 13.2, yaw: 2.5, lean: 0.18 },
@@ -25,31 +25,51 @@ export function createBeachPalms() {
     const y = beachHeightAt(x, s.z) - 0.18;
     const root = new THREE.Group();
     root.position.set(x, y, s.z);
-    root.rotation.set(0, s.yaw, s.lean); // lean naturally seaward toward the breeze!
+    root.rotation.set(0, s.yaw, s.lean);
     group.add(root);
     return { ...s, root, phase: idx * 1.37 };
   });
 
-  loadCachedGLTF('./assets/models/palm.glb', { deferMs: 250 })
+  loadCachedGLTF('./assets/models/palm.glb', { deferMs: 200 })
     .then((gltf) => {
       palms.forEach((p) => {
         const { root } = instantiateNormalized(gltf, {
           targetSize: p.height,
           anchor: 'bottom',
-          envMapIntensity: 0.75,
+          envMapIntensity: 1.45,
         });
-        // Harmonize tropical foliage into golden-hour lighting
+        // Realistic golden-hour palm frond & bark shading:
+        // Lift dark baked textures, enable double-sided sunlit frond translucency & warm bounce!
         root.traverse((obj) => {
           if (!obj.isMesh || !obj.material) return;
           const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
           mats.forEach((m) => {
-            if ('roughness' in m) m.roughness = Math.max(0.55, m.roughness ?? 0.75);
+            m.side = THREE.DoubleSide;
+            if ('roughness' in m) m.roughness = Math.min(0.68, Math.max(0.42, m.roughness ?? 0.56));
+            if ('metalness' in m) m.metalness = 0.0;
+            const isLeaf =
+              (obj.name && /leaf|frond|palm|foliage/i.test(obj.name)) ||
+              (m.name && /leaf|frond|palm|foliage|green/i.test(m.name));
             if ('color' in m && m.color) {
-              m.color.multiply(new THREE.Color(1.05, 1.0, 0.85));
+              // Brighten & warm foliage/bark so sunset light reveals texture instead of crushing to black
+              if (isLeaf) {
+                m.color.setRGB(
+                  Math.min(1, m.color.r * 1.45 + 0.14),
+                  Math.min(1, m.color.g * 1.55 + 0.18),
+                  Math.min(1, m.color.b * 1.10 + 0.04)
+                );
+              } else {
+                m.color.setRGB(
+                  Math.min(1, m.color.r * 1.35 + 0.14),
+                  Math.min(1, m.color.g * 1.25 + 0.11),
+                  Math.min(1, m.color.b * 1.15 + 0.07)
+                );
+              }
             }
             if ('emissive' in m) {
-              m.emissive = new THREE.Color(0x1f2c0d);
-              m.emissiveIntensity = 0.22;
+              // Subtle backlit golden-olive subsurface glow streaming through palm fronds!
+              m.emissive = new THREE.Color(isLeaf ? 0x465218 : 0x3b2816);
+              m.emissiveIntensity = isLeaf ? 0.34 : 0.18;
             }
           });
         });
@@ -60,8 +80,8 @@ export function createBeachPalms() {
 
   function update(time) {
     palms.forEach((p) => {
-      p.root.rotation.z = p.lean + Math.sin(time * 0.85 + p.phase) * 0.025;
-      p.root.rotation.x = Math.cos(time * 0.65 + p.phase) * 0.018;
+      p.root.rotation.z = p.lean + Math.sin(time * 0.85 + p.phase) * 0.024;
+      p.root.rotation.x = Math.cos(time * 0.65 + p.phase) * 0.016;
     });
   }
 

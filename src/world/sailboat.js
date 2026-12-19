@@ -48,7 +48,7 @@ export function createSailboat(engine) {
     x: -22.0,
     z: -74.0,
     heading: 0.72,
-    smoothY: 0.35,
+    smoothY: -0.28,
     smoothPitch: 0,
     smoothRoll: 0,
   };
@@ -71,9 +71,10 @@ export function createSailboat(engine) {
     const hBow = engine.probeResults[2].h;
     const hStbd = engine.probeResults[3].h;
 
-    const targetY = (hCenter * 0.5 + hBow * 0.25 + hStbd * 0.25) - 0.12;
-    const targetPitch = Math.max(-0.20, Math.min(0.20, Math.atan2(hBow - hCenter, 4.5) * 0.6));
-    const targetRoll = Math.max(-0.22, Math.min(0.22, Math.atan2(hCenter - hStbd, 2.2) * 0.6 + 0.04));
+    const avgH = hCenter * 0.5 + hBow * 0.25 + hStbd * 0.25;
+    const targetY = Math.min(avgH, hCenter) - 0.34;
+    const targetPitch = Math.max(-0.13, Math.min(0.13, Math.atan2(hBow - hCenter, 4.5) * 0.48));
+    const targetRoll = Math.max(-0.16, Math.min(0.16, Math.atan2(hCenter - hStbd, 2.2) * 0.50 + 0.03));
 
     const k = Math.min(1, dt * 4.5);
     state.smoothY += (targetY - state.smoothY) * k;

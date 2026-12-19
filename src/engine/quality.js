@@ -1,39 +1,45 @@
 /**
- * Three real GPU FFT quality tiers preserving identical golden-hour artistry:
- *  - cinematic   : 512x512 3-cascade GPU FFT, SSR reflections, 1.25x supersample
- *  - balanced    : 256x256 3-cascade GPU FFT, SSR reflections, 1.0x native resolution
- *  - lightweight : 128x128 3-cascade GPU FFT, fast sky reflections, 1.0x resolution
+ * Three real GPU FFT quality tiers tuned for consistent, stutter-free frame pacing:
+ *  - cinematic   : 512x512 3-cascade GPU FFT, SSR reflections, 4-level bloom
+ *  - balanced    : 256x256 3-cascade GPU FFT, SSR reflections, 4-level bloom
+ *  - lightweight : 128x128 3-cascade GPU FFT, fast reflections, zero extra bloom passes
  */
 export const QUALITY_PRESETS = {
   cinematic: {
     key: 'cinematic',
     label: 'Cinematic',
     fftSize: 512,
-    rings: 240,
-    segs: 360,
+    rings: 220,
+    segs: 320,
     ssr: true,
-    scale: 1.15,
-    sprayCount: 200,
+    bloom: true,
+    fastSky: false,
+    scale: 1.1,
+    sprayCount: 180,
   },
   balanced: {
     key: 'balanced',
     label: 'Balanced',
     fftSize: 256,
-    rings: 180,
-    segs: 260,
+    rings: 175,
+    segs: 248,
     ssr: true,
+    bloom: true,
+    fastSky: false,
     scale: 1.0,
-    sprayCount: 140,
+    sprayCount: 120,
   },
   lightweight: {
     key: 'lightweight',
     label: 'Lightweight',
     fftSize: 128,
-    rings: 130,
-    segs: 180,
+    rings: 118,
+    segs: 164,
     ssr: false,
-    scale: 0.9,
-    sprayCount: 80,
+    bloom: false,
+    fastSky: true,
+    scale: 0.85,
+    sprayCount: 60,
   },
 };
 
