@@ -627,13 +627,21 @@ export function createAbyssalOceanEngine({
     const r = 1.0;
     const g = 0.44 + highT * 0.44;
     const b = 0.10 + highT * 0.62;
-    sunColor.set(r, g, b).multiplyScalar(P.sunPower);
+    sunColor.set(r, g, b);
+    // Midday: the light goes near white and the sky fill goes blue (daytime sets)
+    const noonT = Math.min(1, Math.max(0, (P.sunElev - 25.0) / 30.0));
+    sunColor.lerp(new THREE.Vector3(1.0, 0.97, 0.92), noonT).multiplyScalar(P.sunPower);
 
     // Give 3D assets slightly elevated directional angle so palms & yacht catch rich warm side-light
     dirLight.position.set(sunDir.x * 180, Math.max(sunDir.y, 0.24) * 180, sunDir.z * 180);
     dirLight.color.setRGB(1.0, 0.62 + highT * 0.30, 0.28 + highT * 0.50);
     dirLight.intensity = 3.2 + highT * 0.8;
     rimLight.position.set(-sunDir.x * 90, 38, -sunDir.z * 90);
+    dirLight.color.lerp(new THREE.Color(1.0, 0.97, 0.93), noonT);
+    rimLight.intensity = 1.35 * (1.0 - noonT * 0.7);
+    hemiLight.color.setHex(0xffdcb2).lerp(new THREE.Color(0xc4dcff), noonT);
+    hemiLight.groundColor.setHex(0x9c7b50).lerp(new THREE.Color(0xd8c9a8), noonT);
+    hemiLight.intensity = 1.65 - noonT * 0.55;
   }
   updateSun();
 
@@ -1728,6 +1736,8 @@ uniform float uGlassTime;
 uniform vec3 uGlassSun;      // live sun colour from the ocean engine
 uniform float uGlassDispersion;
 uniform float uGlassIOR, uGlassThick, uGlassGap, uTanHalfFov, uAspect;
+uniform float uGolden, uFlash;
+uniform vec3 uFlashColor;
 uniform mat3 uCamRot;        // camera-to-world rotation
 
 float sdRoundBox(vec2 p, vec2 b, float r){
@@ -1880,13 +1890,15 @@ void main(){
   col += texture(uBloom, dropUv).rgb * uBloomStr;
   col *= uExposure;
   col = aces(max(col, vec3(0.0)));
-  // Golden-hour grade: ACES greys out warm colours, so put back saturation and a
-  // soft contrast curve, with warmth in the highlights and a hint of teal in shadows.
+  // Colour grade per set. Daylight: clean saturation and contrast, neutral like a camera.
+  // Golden (dusk set only): warmth in the highlights, a hint of teal in the shadows.
   float lumG = dot(col, vec3(0.2126, 0.7152, 0.0722));
-  col = mix(vec3(lumG), col, 1.14);
-  col = mix(col, col * col * (3.0 - 2.0 * col), 0.35);
-  col *= mix(vec3(0.97, 1.00, 1.03), vec3(1.05, 0.99, 0.90), smoothstep(0.15, 0.85, lumG));
+  col = mix(vec3(lumG), col, mix(1.10, 1.14, uGolden));
+  col = mix(col, col * col * (3.0 - 2.0 * col), mix(0.28, 0.35, uGolden));
+  col *= mix(vec3(1.0), mix(vec3(0.97, 1.00, 1.03), vec3(1.05, 0.99, 0.90), smoothstep(0.15, 0.85, lumG)), uGolden);
   col = clamp(col, 0.0, 1.0);
+  // Hidden cut between sets: a flash of sunlight or a dip through water
+  col = mix(col, uFlashColor, uFlash);
 
   vec2 q = vUv - 0.5;
   col *= 1.0 - uVignette * dot(q, q) * 1.05;
@@ -1909,6 +1921,9 @@ void main(){
       uGlassSun: { value: new THREE.Vector3(1, 0.7, 0.4) },
       uGlassDispersion: { value: 0.012 },
       uGlassIOR: { value: 1.5 },
+      uGolden: { value: 0 },
+      uFlash: { value: 0 },
+      uFlashColor: { value: new THREE.Vector3(1, 1, 1) },
       uGlassThick: { value: 28 },
       uGlassGap: { value: 42 },
       uTanHalfFov: { value: 0.42 },
@@ -2056,6 +2071,10 @@ void main(){
     oceanU.uUnderwater.value = underwater ? 1.0 : 0.0;
     oceanU.uSSR.value = P.ssr ? 1.0 : 0.0;
     oceanU.uFoamAmount.value = P.foamAmount;
+    // Water colour per set: clarity stretches how far light gets before it's absorbed
+    oceanU.uAbsorb.value.set(P.absorbR, P.absorbG, P.absorbB).multiplyScalar(1.5 / Math.max(P.clarity, 0.2));
+    oceanU.uScatter.value.set(P.scatter.r, P.scatter.g, P.scatter.b);
+    oceanU.uRefract.value = P.refract;
     oceanU.uGlitter.value = activeShot === 'wave' ? P.glitter * 1.25 : P.glitter;
     oceanU.uSSSStrength.value = activeShot === 'wave' ? P.sssStrength * 1.40 : P.sssStrength;
     oceanU.uSurf.value.set(P.surfHeight, P.surfPeriod, P.surfBreaker, P.surfFoamGain);
@@ -2141,6 +2160,11 @@ void main(){
     fftSize: N,
     allocTargets,
     renderFrame,
+    setGrade(golden) { finalPass.u.uGolden.value = golden; },
+    setFlash(amount, color) {
+      finalPass.u.uFlash.value = amount;
+      if (color) finalPass.u.uFlashColor.value.set(color[0], color[1], color[2]);
+    },
     /** Use a photographed HDR sky for background, water reflections and model lighting. */
     setSkyHdr(tex, { yaw = 0, gain = 1, sunDirection = null } = {}) {
       hdrUniforms.uHdrSky.value = tex;
@@ -2148,10 +2172,13 @@ void main(){
       hdrUniforms.uHdrGain.value = gain;
       hdrUniforms.uHdrYaw.value = yaw;
       if (tex) {
-        const pm = new THREE.PMREMGenerator(renderer);
-        const env = pm.fromEquirectangular(tex).texture;
-        pm.dispose();
-        sceneA.environment = env;
+        // Filter each photo sky once; switching sets afterwards reuses it
+        if (!tex.userData.pmrem) {
+          const pm = new THREE.PMREMGenerator(renderer);
+          tex.userData.pmrem = pm.fromEquirectangular(tex).texture;
+          pm.dispose();
+        }
+        sceneA.environment = tex.userData.pmrem;
         sceneA.environmentRotation.y = -yaw;
       }
       if (sunDirection) {
