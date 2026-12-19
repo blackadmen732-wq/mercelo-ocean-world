@@ -85,7 +85,7 @@ for j in range(nz + 1):
 for j in range(nz):
     for i in range(nx):
         a = j * (nx + 1) + i
-        faces.append((a, a + 1, a + nx + 2, a + nx + 1))
+        faces.append((a, a + nx + 1, a + nx + 2, a + 1))  # counter-clockwise from above: normals face the sky
 mesh = bpy.data.meshes.new('terrain')
 mesh.from_pydata(verts, [], faces)
 uvl = mesh.uv_layers.new(name='uv')
