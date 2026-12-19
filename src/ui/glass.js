@@ -10,7 +10,7 @@
  * Text and buttons stay real HTML on top, so they're sharp and accessible.
  */
 export function attachGlass(engine, { root = document, reducedMotion = false } = {}) {
-  const els = () => [...root.querySelectorAll('[data-glass]')].filter((el) => el.offsetParent !== null).slice(0, 6);
+  const els = () => [...root.querySelectorAll('[data-glass]')].filter((el) => el.offsetParent !== null && el.getBoundingClientRect().bottom > 0 && el.getBoundingClientRect().top < window.innerHeight).slice(0, 10);
   let dirtyUntil = performance.now() + 500;
   const press = new Map();
 
@@ -25,6 +25,8 @@ export function attachGlass(engine, { root = document, reducedMotion = false } =
     els().forEach((el) => ro.observe(el));
   }
   observeAll();
+  // pages re-render (monthly/yearly switch): pick up the new elements
+  document.addEventListener('glass:layout', () => { observeAll(); markDirty(400); });
 
   root.addEventListener('pointerdown', (e) => {
     const el = e.target.closest && e.target.closest('[data-glass]');

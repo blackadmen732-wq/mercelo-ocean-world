@@ -1681,7 +1681,7 @@ void main(){
   blackTex.needsUpdate = true;
 
   const finalPass = makePass(
-    `${GL_HEAD}${GL_NOISE}${GL_DEPTH}
+    `${GL_HEAD}${GL_NOISE}${GL_DEPTH}${GL_SKY_SAMPLE}
 in vec2 vUv;
 uniform sampler2D uScene, uBloom, uDepth;
 uniform vec2 uTexel, uSunScreen;
@@ -1689,14 +1689,16 @@ uniform float uExposure, uBloomStr, uUnder, uUWDensity, uTime, uVignette, uDropl
 uniform vec3 uUWColor;
 // Optical glass panels (subscription cards). Rects are in canvas CSS pixels, origin bottom-left.
 uniform int uGlassCount;
-uniform vec4 uGlassRect[6];
-uniform float uGlassRadius[6];
-uniform float uGlassPress[6];
+uniform vec4 uGlassRect[10];
+uniform float uGlassRadius[10];
+uniform float uGlassPress[10];
 uniform vec2 uScreen;
 uniform vec4 uRipple;        // x, y (px), start time (s), strength
 uniform float uGlassTime;
 uniform vec3 uGlassSun;      // live sun colour from the ocean engine
 uniform float uGlassDispersion;
+uniform float uGlassIOR, uGlassThick, uGlassGap, uTanHalfFov, uAspect;
+uniform mat3 uCamRot;        // camera-to-world rotation
 
 float sdRoundBox(vec2 p, vec2 b, float r){
   vec2 q = abs(p) - b + r;
@@ -1750,67 +1752,82 @@ vec3 sceneTap(vec2 uv){
 void main(){
   vec2 dropUv = clamp(vUv + dropletOffset(vUv, uDroplets), vec2(0.001), vec2(0.999));
 
-  /* ---- Clear optical glass: the panel centre passes the world straight through;
-     a curved bevel near the edge bends it, splits colour a hair, and catches the real sun. ---- */
+  /* ---- Real optical glass panels ----
+     Each card is a solid glass slab: flat back, flat top face, and a rounded edge whose radius equals
+     its thickness. For every pixel we trace the camera ray into that 3D shape: refract at the front
+     surface (Snell, IOR about 1.5, separate IOR per colour for dispersion), travel through the
+     glass thickness, refract out of the back face, then read the world where the ray lands.
+     Fresnel decides how much of the real sky is reflected, total internal reflection is honoured,
+     and the specular highlight comes from the ocean engine's actual sun direction. */
   vec2 px = vUv * uScreen;
-  float gEdge = 0.0, gInside = 0.0, gShadow = 0.0, gSpec = 0.0;
-  vec2 gOff = vec2(0.0);
-  for (int i = 0; i < 6; i++){
+  vec3 col = vec3(0.0);
+  bool hit = false;
+  float gShadow = 0.0;
+  // view ray of the real camera through this pixel, in camera space (looking down -z)
+  vec2 ndc = vUv * 2.0 - 1.0;
+  vec3 V = normalize(vec3(ndc.x * uTanHalfFov * uAspect, ndc.y * uTanHalfFov, -1.0));
+  for (int i = 0; i < 10; i++){
     if (i >= uGlassCount) break;
-    // cheap box reject before any rounded-box maths
     vec4 Rb = uGlassRect[i];
-    if (px.x < Rb.x - 28.0 || px.x > Rb.x + Rb.z + 28.0 || px.y < Rb.y - 34.0 || px.y > Rb.y + Rb.w + 28.0) continue;
+    if (px.x < Rb.x - 30.0 || px.x > Rb.x + Rb.z + 30.0 || px.y < Rb.y - 36.0 || px.y > Rb.y + Rb.w + 30.0) continue;
     float d = glassSD(i, px);
-    if (d > 28.0) continue;
     if (d > 0.0){
-      // soft contact shadow just outside and below the panel
-      float ds = glassSD(i, px + vec2(0.0, 6.0));
-      gShadow = max(gShadow, (1.0 - smoothstep(0.0, 22.0, ds)) * step(0.0, ds) * 0.16);
+      float ds = glassSD(i, px + vec2(0.0, 7.0));
+      gShadow = max(gShadow, (1.0 - smoothstep(0.0, 24.0, ds)) * step(0.0, ds) * 0.14);
       continue;
     }
-    gInside = 1.0;
-    float bevel = 14.0;
-    float age = uGlassTime - uRipple.z;
-    bool rippling = uRipple.w > 0.0 && age > 0.0 && age < 1.6;
-    if (d < -bevel && !rippling) continue; // flat clear centre: nothing to bend
+    hit = true;
+    float T = uGlassThick;                 // slab thickness in px
+    float e = min(-d, T);                  // distance in from the rim, capped at the edge radius
+    // height of the front surface above the back face: quarter-round edge, flat top
+    float h = sqrt(max(T * T - (T - e) * (T - e), 0.0));
+    // surface normal from the true 3D shape (gradient of the height field), plus a tap ripple
     vec2 g = normalize(vec2(glassSD(i, px + vec2(1.0, 0.0)) - glassSD(i, px - vec2(1.0, 0.0)),
                             glassSD(i, px + vec2(0.0, 1.0)) - glassSD(i, px - vec2(0.0, 1.0))) + 1e-5);
-    float t = sat(-d / bevel);          // 0 at the rim, 1 where the flat centre starts
-    float lens = (1.0 - t) * (1.0 - t); // curved bevel profile
-    gOff += -g * lens * 16.0;           // bend toward the inside like thick glass
-    // press ripple travels outward from the touch point and fades
-    if (rippling){
-      vec2 rd = px - uRipple.xy;
-      float rr = length(rd);
-      float wave = sin(rr * 0.09 - age * 13.0) * exp(-age * 2.6) * exp(-rr * 0.006) * uRipple.w;
-      gOff += (rd / max(rr, 1.0)) * wave * 5.0;
+    float dh = (e < T) ? (T - e) / max(h, 0.5) : 0.0;   // dh/de of the quarter circle
+    vec3 N = normalize(vec3(g * dh, 1.0));             // g points outward, edge falls away outward
+    float age = uGlassTime - uRipple.z;
+    if (uRipple.w > 0.0 && age > 0.0 && age < 1.8){
+      vec2 rd = px - uRipple.xy; float rr = length(rd);
+      float slope = cos(rr * 0.085 - age * 12.0) * exp(-age * 2.4) * exp(-rr * 0.005) * uRipple.w * 0.10;
+      N = normalize(N + vec3((rd / max(rr, 1.0)) * slope, 0.0));
     }
-    gEdge = max(gEdge, lens);
-    // sun highlight on the bevel that faces the sun's position on screen
-    vec2 toSun = normalize(uSunScreen * uScreen - px + 1e-4);
-    gSpec += pow(sat(dot(g, toSun)), 10.0) * pow(1.0 - t, 5.0);
-    // hairline Fresnel rim all the way round
-    gSpec += smoothstep(-1.6, -0.2, d) * 0.35;
+    float cosI = clamp(dot(-V, N), 0.0, 1.0);
+    float F = 0.04 + 0.96 * pow(1.0 - cosI, 5.0);       // Schlick, glass F0 = 0.04
+    vec3 trans = vec3(0.0);
+    float tirMask = 0.0;
+    for (int c = 0; c < 3; c++){
+      float ior = uGlassIOR + (float(c) - 1.0) * uGlassDispersion;  // R, G, B
+      vec3 r1 = refract(V, N, 1.0 / ior);
+      if (dot(r1, r1) < 1e-6){ tirMask += 1.0 / 3.0; continue; }   // total internal reflection
+      // travel down through the glass to the back face (z = 0)
+      float t = h / max(-r1.z, 1e-3);
+      vec2 exitPx = px + r1.xy * t;
+      vec3 r2 = refract(r1, vec3(0.0, 0.0, 1.0), ior);
+      if (dot(r2, r2) < 1e-6){ tirMask += 1.0 / 3.0; continue; }
+      // the world sits behind the glass: carry on along the bent ray a little before it lands
+      vec2 landPx = exitPx + (r2.xy / max(-r2.z, 1e-3) - V.xy / max(-V.z, 1e-3)) * uGlassGap;
+      vec2 uv = clamp(landPx / uScreen, 0.001, 0.999);
+      vec3 s = texture(uScene, uv).rgb;
+      trans[c] = s[c];
+    }
+    // reflection of the real sky (world-space direction from the camera's orientation)
+    vec3 Rv = reflect(V, N);
+    vec3 Rw = normalize(uCamRot * Rv);
+    vec3 refl = sampleSky(Rw, 0.04);
+    // sun highlight from the true sun direction (GGX, near-polished glass)
+    vec3 Ls = normalize(transpose(uCamRot) * uSunDir);
+    vec3 H = normalize(Ls - V);
+    float a2 = 0.0016;
+    float nh = clamp(dot(N, H), 0.0, 1.0);
+    float D = a2 / (PI * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0));
+    vec3 spec = uGlassSun * D * F * 0.035 * step(0.0, dot(N, Ls));
+    // a hair of absorption through the thickness (clear glass, not tinted)
+    vec3 absorb = exp(-vec3(0.010, 0.006, 0.008) * (h / max(T, 1.0)) * 3.0);
+    col = trans * absorb * (1.0 - F) * (1.0 - tirMask) + refl * (F + tirMask) + spec;
+    break;
   }
-
-  vec3 col;
-  if (gInside > 0.0 && gEdge > 0.002){
-    vec2 o = gOff / uScreen;
-    float disp = uGlassDispersion * gEdge;
-    if (disp > 0.001){
-      col = vec3(texture(uScene, clamp(dropUv + o * (1.0 + disp), 0.001, 0.999)).r,
-                 texture(uScene, clamp(dropUv + o, 0.001, 0.999)).g,
-                 texture(uScene, clamp(dropUv + o * (1.0 - disp), 0.001, 0.999)).b);
-    } else {
-      col = texture(uScene, clamp(dropUv + o, 0.001, 0.999)).rgb;
-    }
-    // Fresnel: the bevel reflects a little of the sky above; the centre stays clear
-    vec3 reflSky = texture(uScene, clamp(vec2(dropUv.x, 0.92), 0.001, 0.999)).rgb;
-    col = mix(col, reflSky * 1.1 + uGlassSun * 0.08, gEdge * 0.22);
-    col += uGlassSun * gSpec * 0.9;
-  } else if (gInside > 0.0){
-    col = sceneTap(dropUv) + uGlassSun * gSpec * 0.9; // clear centre: the world, untouched
-  } else {
+  if (!hit){
     col = sceneTap(dropUv);
     col *= 1.0 - gShadow;
   }
@@ -1853,14 +1870,22 @@ void main(){
       uUnder: { value: 0 }, uUWDensity: { value: 0.072 }, uTime: { value: 0 },
       uVignette: { value: 0.24 }, uDroplets: { value: 0 }, uSunVis: { value: 0 },
       uGlassCount: { value: 0 },
-      uGlassRect: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) },
-      uGlassRadius: { value: new Array(6).fill(24) },
-      uGlassPress: { value: new Array(6).fill(0) },
+      uGlassRect: { value: Array.from({ length: 10 }, () => new THREE.Vector4()) },
+      uGlassRadius: { value: new Array(10).fill(24) },
+      uGlassPress: { value: new Array(10).fill(0) },
       uScreen: { value: new THREE.Vector2(1, 1) },
       uRipple: { value: new THREE.Vector4(0, 0, -10, 0) },
       uGlassTime: { value: 0 },
       uGlassSun: { value: new THREE.Vector3(1, 0.7, 0.4) },
-      uGlassDispersion: { value: qualityPreset.key === 'lightweight' ? 0.0 : 0.045 },
+      uGlassDispersion: { value: 0.012 },
+      uGlassIOR: { value: 1.5 },
+      uGlassThick: { value: 28 },
+      uGlassGap: { value: 42 },
+      uTanHalfFov: { value: 0.42 },
+      uAspect: { value: 1.7 },
+      uCamRot: { value: new THREE.Matrix3() },
+      uSkyTex: { value: skyRT.texture },
+      uSunDir: { value: sunDir },
       uUWColor: { value: new THREE.Vector3(0.03, 0.24, 0.29) },
       uNear: { value: camera.near }, uFar: { value: camera.far },
     }
@@ -2063,6 +2088,9 @@ void main(){
     finalPass.u.uTime.value = simTime;
     finalPass.u.uDroplets.value = dropletStrength;
     finalPass.u.uGlassTime.value = performance.now() * 0.001;
+    finalPass.u.uTanHalfFov.value = Math.tan((camera.fov * Math.PI) / 360);
+    finalPass.u.uAspect.value = camera.aspect;
+    finalPass.u.uCamRot.value.setFromMatrix4(camera.matrixWorld);
     // Glass takes its highlight colour from the same sun the ocean uses (turquoise underwater)
     if (underwater) finalPass.u.uGlassSun.value.set(0.35, 0.85, 0.80);
     else finalPass.u.uGlassSun.value.set(sunColor.x, sunColor.y, sunColor.z).multiplyScalar(0.9);
@@ -2086,7 +2114,7 @@ void main(){
     /** rects: [{x, y, w, h, r, press}] in CSS px from the top-left of the canvas */
     setGlass(rects) {
       const u = finalPass.u;
-      const n = Math.min(6, rects.length);
+      const n = Math.min(10, rects.length);
       u.uGlassCount.value = n;
       for (let i = 0; i < n; i++) {
         const r = rects[i];

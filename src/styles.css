@@ -346,3 +346,60 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .plan-btn { transition: none; }
 }
+
+/* ── Mercelo pricing pages over the live world (plans.html, websites.html) ── */
+body[data-page] { overflow: auto; }
+body[data-page] #ocean-canvas, body[data-page] #world-poster { position: fixed; }
+.pg {
+  position: relative;
+  z-index: 3;
+  min-height: 100vh;
+  padding: max(22px, env(safe-area-inset-top)) 20px 80px;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55), 0 0 16px rgba(0, 0, 0, 0.28);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+.pg a { color: inherit; }
+.pg-nav { display: flex; justify-content: center; gap: 10px; }
+.pg-nav a { padding: 11px 18px; border-radius: 12px; font-weight: 650; text-decoration: none; min-height: 44px; display: inline-flex; align-items: center; }
+.pg-nav a[aria-current="page"] { text-decoration: underline; text-underline-offset: 6px; text-decoration-thickness: 2px; }
+.pg-head { text-align: center; margin: 34px auto 18px; max-width: 760px; }
+.pg-head h1 { font-size: clamp(1.8rem, 4.2vw, 3rem); line-height: 1.05; font-weight: 750; letter-spacing: -0.015em; }
+.pg-head p, .pg-lede { margin-top: 10px; font-size: 1.05rem; text-align: center; }
+.pg-period { display: flex; justify-content: center; align-items: center; gap: 12px; margin: 10px 0 26px; font-weight: 600; }
+.pg-period span { opacity: 0.75; } .pg-period span.on { opacity: 1; }
+.pg-period em { font-style: normal; font-weight: 700; margin-left: 4px; }
+.pg-switch { position: relative; width: 56px; height: 32px; border: 0; border-radius: 99px; background: none; cursor: pointer; box-shadow: inset 0 0 0 1px rgba(255,255,255,.5); }
+.pg-switch span { position: absolute; top: 5px; left: 5px; width: 22px; height: 22px; border-radius: 50%; background: #fff; transition: transform .35s cubic-bezier(.3,1.5,.5,1); }
+.pg-switch[aria-checked="true"] span { transform: translateX(24px); }
+.pg-switch:focus-visible, .pg-cta:focus-visible, .pg-nav a:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.pg-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 330px)); justify-content: center; gap: 24px; margin-top: 18px; }
+.pg-card { position: relative; display: flex; flex-direction: column; gap: 10px; padding: 30px 26px 28px; border-radius: 24px; background: none; }
+.pg-card h2 { font-size: 1.35rem; font-weight: 700; }
+.pg-tag { opacity: .95; }
+.pg-badge { position: absolute; top: 16px; right: 18px; font-size: .78rem; font-weight: 700; padding: 4px 10px; border-radius: 99px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.6); }
+.pg-price b { font-size: 2.6rem; font-weight: 800; letter-spacing: -0.02em; margin-right: 8px; }
+.pg-build { font-weight: 600; }
+.pg-cta { margin: 6px 0 4px; display: inline-flex; justify-content: center; align-items: center; min-height: 48px; padding: 0 20px; border-radius: 999px; font-weight: 700; text-decoration: none; box-shadow: inset 0 0 0 1px rgba(255,255,255,.45); transition: transform .18s cubic-bezier(.3,1.6,.5,1); }
+.pg-cta:active { transform: scale(.97); }
+.pg-limits, .pg-feats { list-style: none; display: grid; gap: 8px; font-size: .95rem; }
+.pg-limits li { display: grid; } .pg-limits b { font-weight: 700; } .pg-limits span { font-size: .85rem; opacity: .9; }
+.pg-feats li { display: flex; gap: 8px; align-items: flex-start; }
+.pg-ck { flex: none; margin-top: 3px; fill: none; stroke: currentColor; stroke-width: 2; }
+.pg-next { font-size: .88rem; opacity: .92; } .pg-next b { display: block; font-weight: 700; }
+.pg-soon { font-size: .72rem; font-weight: 700; padding: 1px 7px; border-radius: 99px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.55); }
+.pg-promise { max-width: 640px; margin: 28px auto 0; text-align: center; font-size: .95rem; }
+.pg-compare { max-width: 1040px; margin: 34px auto 0; }
+.pg-compare summary { cursor: pointer; text-align: center; font-weight: 700; min-height: 44px; }
+.pg-scroll { overflow-x: auto; }
+.pg-compare table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: .92rem; }
+.pg-compare th, .pg-compare td { padding: 9px 10px; border-bottom: 1px solid rgba(255,255,255,.28); text-align: left; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 900px) {
+  .pg-grid { grid-template-columns: minmax(0, 380px); }
+}
+/* No live 3D: the same cards keep a clean glass edge in CSS (no fill, no blur) */
+.world-static .pg-card, .world-static .pg-cta, .world-static .pg-nav a, .world-static .pg-switch {
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.55), inset 0 1px 0 rgba(255,255,255,.75), 0 12px 30px rgba(0,0,0,.18);
+}
+@media (prefers-reduced-motion: reduce) { .pg-cta, .pg-switch span { transition: none; } }

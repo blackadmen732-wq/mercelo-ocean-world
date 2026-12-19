@@ -100,8 +100,6 @@ function boot() {
   const profile = probeDevice();
   const forced = qs.get('quality');
   const pick = pickTier(profile, { forced: forced && (QUALITY_PRESETS[forced] || forced === 'static') ? forced : null });
-  const plansEl = document.getElementById('plans');
-  if ((qs.get('plans') === '1' || document.body.dataset.plans === 'on') && plansEl) plansEl.hidden = false;
   if (pick.tier === 'static') {
     showPosterOnly(pick.reasons.join('; '));
     return;
@@ -392,19 +390,11 @@ function boot() {
     tabHidden = document.hidden;
   });
 
-  // Optical glass cards (drawn inside the same final pass as the ocean)
+  // Real optical glass over the pricing page's cards (drawn inside the same final pass as the ocean)
   const glass = attachGlass(engine, { reducedMotion: profile.reducedMotion });
-  const plansBtn = document.getElementById('btn-plans');
+  const pricingEl = document.getElementById('pricing');
   const glassOff = qs.get('glass') === '0';
-  function setPlans(on) {
-    if (!plansEl) return;
-    plansEl.hidden = !on;
-    if (plansBtn) plansBtn.classList.toggle('active', on);
-    glass.setVisible(on && !glassOff);
-  }
-  if (plansBtn) plansBtn.addEventListener('click', () => setPlans(plansEl.hidden));
-  // ?plans=1, or <body data-plans="on"> for a page that should open on the plans
-  setPlans(qs.get('plans') === '1' || document.body.dataset.plans === 'on');
+  glass.setVisible(!!pricingEl && !glassOff);
 
   // Load the first view's models now, the rest after the first frames
   const firstShot = director.getActiveShot();
@@ -484,7 +474,7 @@ function boot() {
     beachPalms.update(elapsed);
     const camInfo = director.update(elapsed, dt);
     updateSectionVisibility(camInfo.shot, elapsed);
-    if (plansEl && !plansEl.hidden && !glassOff) glass.update();
+    if (pricingEl && !glassOff) glass.update();
 
     const frame = engine.renderFrame(dt, {
       sprayIntensity: camInfo.sprayIntensity,
