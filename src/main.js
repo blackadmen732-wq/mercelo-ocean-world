@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { QUALITY_PRESETS, detectDefaultQuality } from './engine/quality.js';
 import { createAbyssalOceanEngine, DEFAULT_WORLD_PARAMS } from './ocean/abyssalEngine.js';
 import { createFloatingFlowers } from './world/flowers.js';
@@ -185,6 +186,38 @@ function boot() {
   let skyMood = qs.get('sky') === 'deep' ? 'deep' : 'golden';
   engine.setSunMood(skyMood);
 
+  // Real photographed skies (Poly Haven, CC0) instead of the drawn one.
+  // Phones and the light tier get the 1K file (1.2 MB), others the 2K file (4.4 MB).
+  const SKIES = {
+    day: { file: 'day_kloppenheim06', gain: 1.0 },
+    sunset: { file: 'sunset_industrial02', gain: 0.012 },
+  };
+  function loadPhotoSky(id) {
+    const sky = SKIES[id];
+    const res = qualityKey === 'lightweight' ? '1k' : '2k';
+    new RGBELoader().setDataType(THREE.FloatType).load(`./assets/sky/${sky.file}_${res}.hdr`, (tex) => {
+      tex.mapping = THREE.EquirectangularReflectionMapping;
+      tex.colorSpace = THREE.LinearSRGBColorSpace;
+      // Find the photo's sun (brightest texel) and turn the sky so it sits where the shots expect it
+      const { data, width, height } = tex.image;
+      let best = -1, bi = 0;
+      for (let i = 0; i < width * height; i++) {
+        const l = data[i * 4] * 0.2126 + data[i * 4 + 1] * 0.7152 + data[i * 4 + 2] * 0.0722;
+        if (l > best) { best = l; bi = i; }
+      }
+      const col = bi % width, row = Math.floor(bi / width);
+      const texAz = ((col + 0.5) / width - 0.5) * 2 * Math.PI;
+      const v = 1 - (row + 0.5) / height;
+      const el = (v - 0.5) * Math.PI;
+      const wantAz = (engine.params.sunAzim * Math.PI) / 180;
+      const yaw = texAz - wantAz;
+      const sunDirection = new THREE.Vector3(Math.cos(el) * Math.cos(wantAz), Math.sin(el), Math.cos(el) * Math.sin(wantAz));
+      engine.setSkyHdr(tex, { yaw, gain: sky.gain, sunDirection });
+    });
+  }
+  const skyQs = qs.get('sky');
+  loadPhotoSky(skyQs === 'sunset' || skyQs === 'deep' ? 'sunset' : 'day');
+
   // HUD elements
   const statusPill = document.getElementById('status-pill');
   const hudRoot = document.getElementById('world-hud');
@@ -321,6 +354,38 @@ function boot() {
     skyBtn.addEventListener('click', () => {
       skyMood = skyMood === 'golden' ? 'deep' : 'golden';
       engine.setSunMood(skyMood);
+
+  // Real photographed skies (Poly Haven, CC0) instead of the drawn one.
+  // Phones and the light tier get the 1K file (1.2 MB), others the 2K file (4.4 MB).
+  const SKIES = {
+    day: { file: 'day_kloppenheim06', gain: 1.0 },
+    sunset: { file: 'sunset_industrial02', gain: 0.012 },
+  };
+  function loadPhotoSky(id) {
+    const sky = SKIES[id];
+    const res = qualityKey === 'lightweight' ? '1k' : '2k';
+    new RGBELoader().setDataType(THREE.FloatType).load(`./assets/sky/${sky.file}_${res}.hdr`, (tex) => {
+      tex.mapping = THREE.EquirectangularReflectionMapping;
+      tex.colorSpace = THREE.LinearSRGBColorSpace;
+      // Find the photo's sun (brightest texel) and turn the sky so it sits where the shots expect it
+      const { data, width, height } = tex.image;
+      let best = -1, bi = 0;
+      for (let i = 0; i < width * height; i++) {
+        const l = data[i * 4] * 0.2126 + data[i * 4 + 1] * 0.7152 + data[i * 4 + 2] * 0.0722;
+        if (l > best) { best = l; bi = i; }
+      }
+      const col = bi % width, row = Math.floor(bi / width);
+      const texAz = ((col + 0.5) / width - 0.5) * 2 * Math.PI;
+      const v = 1 - (row + 0.5) / height;
+      const el = (v - 0.5) * Math.PI;
+      const wantAz = (engine.params.sunAzim * Math.PI) / 180;
+      const yaw = texAz - wantAz;
+      const sunDirection = new THREE.Vector3(Math.cos(el) * Math.cos(wantAz), Math.sin(el), Math.cos(el) * Math.sin(wantAz));
+      engine.setSkyHdr(tex, { yaw, gain: sky.gain, sunDirection });
+    });
+  }
+  const skyQs = qs.get('sky');
+  loadPhotoSky(skyQs === 'sunset' || skyQs === 'deep' ? 'sunset' : 'day');
       syncHudButtons();
       refreshAllSliders();
     });

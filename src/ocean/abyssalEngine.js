@@ -146,6 +146,19 @@ float foamLaceNoise(vec2 p){
  * Evaluated at full screen resolution in skyMat for sharp cloud structure & golden silver linings,
  * and baked once (on init / slider changes only!) into skyRT for instant water reflections.
  */
+// Real photographed sky (Poly Haven HDRI), used instead of the drawn sky when loaded
+const GL_HDR_SKY = `
+uniform sampler2D uHdrSky;
+uniform float uUseHdr, uHdrGain, uHdrYaw;
+vec3 hdrSky(vec3 dir){
+  float c = cos(uHdrYaw), s = sin(uHdrYaw);
+  vec3 d = normalize(vec3(c * dir.x - s * dir.z, dir.y, s * dir.x + c * dir.z));
+  float u = atan(d.z, d.x) / (2.0 * PI) + 0.5;
+  float v = asin(clamp(d.y, -1.0, 1.0)) / PI + 0.5;
+  return texture(uHdrSky, vec2(u, v)).rgb * uHdrGain;
+}
+`;
+
 const GL_VOLUMETRIC_SKY = `
 float hgPhaseSky(float ct, float g){
   float g2 = g*g;
@@ -637,8 +650,15 @@ export function createAbyssalOceanEngine({
     generateMipmaps: true,
   });
 
+  // Shared uniform objects: every pass that draws the sky reads the same photo sky
+  const hdrUniforms = {
+    uHdrSky: { value: null },
+    uUseHdr: { value: 0 },
+    uHdrGain: { value: 1.0 },
+    uHdrYaw: { value: 0.0 },
+  };
   const skyBakePass = makePass(
-    `${GL_HEAD}${GL_NOISE}${GL_VOLUMETRIC_SKY}
+    `${GL_HEAD}${GL_NOISE}${GL_VOLUMETRIC_SKY}${GL_HDR_SKY}
 in vec2 vUv;
 uniform vec3 uSunDir;
 uniform float uTime, uCloudAmount;
@@ -647,10 +667,10 @@ void main(){
   float phi = (vUv.x - 0.5) * 2.0 * PI;
   float elev = vUv.y * (PI * 0.5 + 0.25) - 0.25;
   vec3 dir = normalize(vec3(cos(elev)*cos(phi), sin(elev), cos(elev)*sin(phi)));
-  vec3 col = evalAtmosphericSky(dir, uSunDir, uTime, uCloudAmount, false);
+  vec3 col = uUseHdr > 0.5 ? hdrSky(dir) : evalAtmosphericSky(dir, uSunDir, uTime, uCloudAmount, false);
   oC = vec4(col, 1.0);
 }`,
-    { uSunDir: { value: sunDir }, uTime: { value: 24.0 }, uCloudAmount: { value: P.cloudAmount } }
+    { uSunDir: { value: sunDir }, uTime: { value: 24.0 }, uCloudAmount: { value: P.cloudAmount }, ...hdrUniforms }
   );
 
   /* ── FFT Simulation Targets & Passes ─────────────────────────────────── */
@@ -954,6 +974,7 @@ void main(){
       uTime: { value: 24.0 },
       uCloudAmount: { value: P.cloudAmount },
       uFastSky: { value: FAST_SKY ? 1.0 : 0.0 },
+      ...hdrUniforms,
     },
     vertexShader: `${GL_HEAD}
 in vec3 position;
@@ -963,13 +984,22 @@ void main(){
   vW = (modelMatrix*vec4(position,1.0)).xyz;
   gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0);
 }`,
-    fragmentShader: `${GL_HEAD}${GL_NOISE}${GL_VOLUMETRIC_SKY}
+    fragmentShader: `${GL_HEAD}${GL_NOISE}${GL_VOLUMETRIC_SKY}${GL_HDR_SKY}
 in vec3 vW;
 uniform vec3 uSunDir, uCamPos;
 uniform float uTime, uCloudAmount, uFastSky;
 layout(location=0) out vec4 oC;
 void main(){
   vec3 dir = normalize(vW - uCamPos);
+  if (uUseHdr > 0.5){
+    // Photo sky: the HDRI's own clouds and light, with a crisp sun disc where its sun is
+    vec3 col = hdrSky(dir);
+    float ang = acos(clamp(dot(dir, uSunDir), -1.0, 1.0));
+    col += vec3(1.0, 0.92, 0.80) * uHdrGain * 60.0 * smoothstep(0.0095, 0.0075, ang);
+    col += vec3(1.0, 0.90, 0.75) * uHdrGain * 1.6 * exp(-ang * 30.0);
+    oC = vec4(col, 1.0);
+    return;
+  }
   vec3 col = evalAtmosphericSky(dir, uSunDir, uTime, uCloudAmount, uFastSky < 0.5);
 
   // ACES-CALIBRATED VIVID GOLDEN-ORANGE SUN (stays below ACES white-clip knee -> glowing orange orb!)
@@ -2111,6 +2141,28 @@ void main(){
     fftSize: N,
     allocTargets,
     renderFrame,
+    /** Use a photographed HDR sky for background, water reflections and model lighting. */
+    setSkyHdr(tex, { yaw = 0, gain = 1, sunDirection = null } = {}) {
+      hdrUniforms.uHdrSky.value = tex;
+      hdrUniforms.uUseHdr.value = tex ? 1 : 0;
+      hdrUniforms.uHdrGain.value = gain;
+      hdrUniforms.uHdrYaw.value = yaw;
+      if (tex) {
+        const pm = new THREE.PMREMGenerator(renderer);
+        const env = pm.fromEquirectangular(tex).texture;
+        pm.dispose();
+        sceneA.environment = env;
+        sceneA.environmentRotation.y = -yaw;
+      }
+      if (sunDirection) {
+        // Put the engine's sun where the photo's sun is (sun glitter, shadows, glass highlights)
+        const el = Math.asin(Math.max(-1, Math.min(1, sunDirection.y)));
+        P.sunElev = (el * 180) / Math.PI;
+        P.sunAzim = (Math.atan2(sunDirection.z, sunDirection.x) * 180) / Math.PI;
+        updateSun();
+      }
+      skyDirty = true;
+    },
     /** rects: [{x, y, w, h, r, press}] in CSS px from the top-left of the canvas */
     setGlass(rects) {
       const u = finalPass.u;
