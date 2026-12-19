@@ -108,6 +108,7 @@ mat.node_tree.nodes.active = tex
 
 # Palms, placed with the site's own matrices
 xforms = json.load(open(XFORMS))
+palm_objs = []
 bpy.ops.import_scene.gltf(filepath=PALM)
 roots = [o for o in bpy.context.selected_objects if o.parent is None]
 proto = bpy.data.collections.new('palm_proto')
@@ -124,6 +125,7 @@ for k, m in enumerate(xforms):
         c.parent = None
         c.matrix_world = W @ o.matrix_world
         scene.collection.objects.link(c)
+        palm_objs.append(c)
 print('PALMS', len(xforms), 'roots', len(roots))
 
 bpy.context.view_layer.objects.active = terrain
@@ -145,11 +147,22 @@ for elev, az in SUNS:
     e, a = math.radians(elev), math.radians(az)
     to_sun = to_b(math.cos(e) * math.cos(a), math.sin(e), math.cos(e) * math.sin(a)).normalized()
     sun_obj.rotation_euler = (-to_sun).to_track_quat('-Z', 'Y').to_euler()
+    # Direct sunlight on the sand with the palms, divided by the same without them:
+    # 1 where nothing blocks the sun, down to 0 in full palm shadow
     scene.cycles.samples = 64
-    bpy.ops.object.bake(type='SHADOW')
-    buf = np.empty(RES_U * RES_V * 4, np.float32); img.pixels.foreach_get(buf)
-    planes.append(buf[0::4].copy())
-    print('BAKED SHADOW', elev, az, float(planes[-1].min()), float(planes[-1].mean()))
+    bake = scene.render.bake
+    bake.use_pass_direct, bake.use_pass_indirect, bake.use_pass_color = True, False, False
+    lit = []
+    for hide in (False, True):
+        for o in palm_objs:
+            o.hide_render = hide
+        bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT'})
+        buf = np.empty(RES_U * RES_V * 4, np.float32); img.pixels.foreach_get(buf)
+        lit.append(buf[0::4].copy())
+    for o in palm_objs:
+        o.hide_render = False
+    planes.append(np.where(lit[1] > 1e-4, lit[0] / np.maximum(lit[1], 1e-4), 1.0))
+    print('BAKED SHADOW', elev, az, float(planes[-1].min()), float(planes[-1].mean()), 'ref mean', float(lit[1].mean()))
 
 scene.cycles.samples = 256
 bpy.ops.object.bake(type='AO')
