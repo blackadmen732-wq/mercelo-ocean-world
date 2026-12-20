@@ -8,6 +8,8 @@ import { createDistantSeabirds } from './world/wildlife.js';
 import { createBeachPalms } from './world/beachPalms.js';
 import { createFloatingLilies } from './world/lilies.js';
 import { createReef } from './world/reef.js';
+import { createBreakingWave } from './world/breakingWave.js';
+import { createBeachPlants } from './world/plants.js';
 import { SETS, SET_BY_ID } from './sets/sets.js';
 import { BAKE_REGION } from './world/bakeRegion.js';
 import { createCinematographer } from './engine/cinematographer.js';
@@ -17,7 +19,7 @@ import { attachGlass } from './ui/glass.js';
 
 /* Model groups the sets can show. A set shows only its own groups; the set playing
  * now loads first and the next one loads while this one plays. */
-const ALL_SECTIONS = ['flowers', 'lilies', 'palms', 'yacht', 'birds', 'reef'];
+const ALL_SECTIONS = ['flowers', 'lilies', 'palms', 'plants', 'yacht', 'birds', 'reef', 'surfwave'];
 
 function showPosterOnly(reason) {
   document.documentElement.classList.add('world-static');
@@ -137,12 +139,21 @@ function boot() {
   const sandNormalTex = texLoader.load(`./assets/coast_sand_nor_${sandRes}.webp`);
   sandNormalTex.wrapS = sandNormalTex.wrapT = THREE.RepeatWrapping;
 
+  const rippleDiffuseTex = texLoader.load(`./assets/sand_far_diff_${sandRes}.webp`);
+  rippleDiffuseTex.wrapS = rippleDiffuseTex.wrapT = THREE.RepeatWrapping;
+  rippleDiffuseTex.colorSpace = THREE.SRGBColorSpace;
+  const rippleNormalTex = texLoader.load(`./assets/sand_far_nor_${sandRes}.webp`);
+  rippleNormalTex.wrapS = rippleNormalTex.wrapT = THREE.RepeatWrapping;
+  [sandDiffuseTex, sandNormalTex, rippleDiffuseTex, rippleNormalTex].forEach((t) => { t.anisotropy = 8; });
+
   const engine = createAbyssalOceanEngine({
     renderer,
     camera,
     qualityPreset,
     sandDiffuseTex,
     sandNormalTex,
+    rippleDiffuseTex,
+    rippleNormalTex,
   });
   engine.allocTargets(window.innerWidth, window.innerHeight);
 
@@ -157,7 +168,9 @@ function boot() {
   const seabirds = createDistantSeabirds();
   const beachPalms = createBeachPalms();
   const lilies = createFloatingLilies(engine);
-  const reef = createReef(engine);
+  const reef = createReef();
+  const surfWave = createBreakingWave(engine);
+  const plants = createBeachPlants({ density: qualityKey === 'lightweight' ? 0.45 : qualityKey === 'balanced' ? 0.8 : 1 });
 
   engine.sceneA.add(flowers.group);
   engine.sceneA.add(sailboat.root);
@@ -168,10 +181,13 @@ function boot() {
   engine.sceneA.add(beachPalms.group);
   engine.sceneA.add(lilies.group);
   engine.sceneA.add(reef.group);
+  engine.sceneA.add(surfWave.group);
+  engine.sceneA.add(plants.group);
 
   let latestWaterH = 0;
   const director = createCinematographer(camera, {
     getSailboatPos: (out) => sailboat.getPosition(out),
+    getWave: () => (surfWave.group.visible ? surfWave.state : null),
     getWaterHeight: () => latestWaterH,
   });
 
@@ -192,7 +208,9 @@ function boot() {
   // (1.2 MB), others the 2K file (4.4 MB). Each sky downloads once, when a set first needs it.
   const SKIES = {
     day: { file: 'day_kloofendal48d', gain: 1.5 }, // Poly Haven kloofendal_48d_partly_cloudy_puresky, sun at 48 deg
-    sunset: { file: 'sunset_belfast', gain: 0.42 }, // Poly Haven belfast_sunset_puresky, sun on the horizon
+    // Golden hour: low sun, warm light, a bright glitter path on the water
+    goldrays: { file: 'golden_kloppenheim', gain: 0.46 }, // Poly Haven kloppenheim_06_puresky, sun 4.7 deg up behind cumulus, light rays
+    goldclear: { file: 'golden_industrial', gain: 0.44 }, // Poly Haven industrial_sunset_02_puresky, clear sun 2.3 deg up
   };
   const skyCache = {};
   function loadSky(id) {
@@ -219,6 +237,7 @@ function boot() {
               full[o] = avg[0] * k; full[o + 1] = avg[1] * k; full[o + 2] = avg[2] * k; full[o + 3] = 1;
             }
           }
+          tex.userData.horizon = avg.slice();
           tex.image = { data: full, width: w, height: h * 2 };
           tex.needsUpdate = true;
         }
@@ -250,7 +269,7 @@ function boot() {
   // Put a set's sky, sun, water and grade on the engine (call only when its sky is loaded)
   function applySetLook(set, tex) {
     engine.resetParams();
-    if (set.sky === 'sunset' || !set.sun) {
+    if (!set.sun) {
       // Golden sets: the light comes from where the photo's sun really is
       const wantAz = (DEFAULT_WORLD_PARAMS.sunAzim * Math.PI) / 180;
       const el = tex.userData.sunEl;
@@ -267,9 +286,16 @@ function boot() {
     Object.entries(set.params || {}).forEach(([k, v]) => engine.setParam(k, v));
     engine.params.scatter.set(set.scatter || '#052a38');
     engine.setGrade(set.golden || 0);
+    // Light haze in the humid air: far palms, trees and the end of the beach fade toward the
+    // photo's own horizon colour, which gives the scene its depth
+    if (tex.userData.horizon) {
+      const hz = tex.userData.horizon, g = tex.userData.gain * 0.95;
+      engine.setHaze(hz[0] * g, hz[1] * g, hz[2] * g, set.haze ?? 0.0014);
+    }
     engine.setBakeSel(...(set.bake || [0, 0, 0]));
     director.setMode(set.shot, true);
     updateSectionVisibility(set);
+    if ((set.sections || []).includes('surfwave')) surfWave.restart();
     refreshAllSliders();
   }
 
@@ -567,6 +593,8 @@ function boot() {
     yacht: sailboat.root,
     birds: seabirds.group,
     reef: reef.group,
+    surfwave: surfWave.group,
+    plants: plants.group,
   };
   function updateSectionVisibility(set) {
     const need = set.sections || [];
@@ -633,6 +661,8 @@ function boot() {
     if (flowers.group.visible) flowers.update(elapsed, dt);
     lilies.update(elapsed, dt);
     reef.update(elapsed, dt);
+    surfWave.update(elapsed, dt);
+    if (plants.group.visible) plants.update(elapsed);
     sailboat.update(elapsed, dt);
     farBoats.forEach((b) => b.update(elapsed, dt));
     seabirds.update(elapsed, dt);
@@ -667,6 +697,8 @@ function boot() {
 
   window.__world = {
     getAssetStatus: getAssetLoadStatus,
+    // test hook: jump the animation clock forward (screenshots on slow software GPUs)
+    skip: (sec) => { elapsed += sec; },
     getMetrics: () => ({
       fps: displayFps,
       frameMs: Number(displayMs.toFixed(1)),

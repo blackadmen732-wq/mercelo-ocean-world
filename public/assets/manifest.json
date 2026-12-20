@@ -1,16 +1,16 @@
 {
-  "project": "mercelo. Living Ocean & Golden Beach World (v3 — Real GPU FFT + Breaking Surf)",
-  "updated": "2026-12-19",
+  "project": "mercelo. Living Ocean & Golden Beach World (v3 \u2014 Real GPU FFT + Breaking Surf)",
+  "updated": "2026-12-20",
   "engineCredits": [
     {
-      "name": "ABYSSAL — Spectral FFT Ocean",
+      "name": "ABYSSAL \u2014 Spectral FFT Ocean",
       "author": "squall01337",
       "source": "https://github.com/squall01337/abyssal-ocean",
       "license": "MIT",
       "role": "3-cascade Cooley-Tukey GPU WebGL2 FFT, Jacobian persistent foam, refracted seabed caustics, underwater Snell's window, SSR"
     },
     {
-      "name": "Ocean Water Lab — Breaking Surf (water_surf.glsl)",
+      "name": "Ocean Water Lab \u2014 Breaking Surf (water_surf.glsl)",
       "author": "rahulbhola877",
       "source": "https://github.com/rahulbhola877/ocean-water-lab",
       "license": "MIT",
@@ -24,15 +24,6 @@
       "source": "Sketchfab",
       "uid": "26e787f2ff2e4c0fb004c3b0210805a3",
       "title": "Coconut Palm (486 KB Draco + 512px WebP)",
-      "license": "CC-BY 4.0",
-      "commercialUse": true
-    },
-    {
-      "id": "plumeria",
-      "path": "./assets/models/plumeria.glb",
-      "source": "Sketchfab",
-      "uid": "3ac90668b9714936bbb5e201f26158af",
-      "title": "Tropical Hawaiian Champak Plumeria Flower (116 KB Draco + WebP)",
       "license": "CC-BY 4.0",
       "commercialUse": true
     },
@@ -60,6 +51,140 @@
       "source": "Poly Haven",
       "title": "Coast Sand 01 (Diffuse + Normal PBR)",
       "license": "CC0 1.0",
+      "commercialUse": true
+    },
+    {
+      "id": "kloppenheim_06_puresky",
+      "path": "./assets/sky/golden_kloppenheim_2k.hdr",
+      "source": "Poly Haven",
+      "url": "https://polyhaven.com/a/kloppenheim_06_puresky",
+      "title": "Golden-hour sky, sun rays through cumulus (upper half, 1k/2k)",
+      "license": "CC0",
+      "commercialUse": true
+    },
+    {
+      "id": "industrial_sunset_02_puresky",
+      "path": "./assets/sky/golden_industrial_2k.hdr",
+      "source": "Poly Haven",
+      "url": "https://polyhaven.com/a/industrial_sunset_02_puresky",
+      "title": "Golden-hour sky, clear low sun (upper half, 1k/2k)",
+      "license": "CC0",
+      "commercialUse": true
+    },
+    {
+      "id": "aerial_beach_01",
+      "path": "./assets/sand_far_diff_1024.webp",
+      "source": "Poly Haven",
+      "url": "https://polyhaven.com/a/aerial_beach_01",
+      "title": "Beach sand ripples (far sand detail)",
+      "license": "CC0",
+      "commercialUse": true
+    },
+    {
+      "id": "island_tree_02",
+      "path": "./assets/models/plants/island_tree_02.glb",
+      "source": "Poly Haven",
+      "url": "https://polyhaven.com/a/island_tree_02",
+      "title": "Island tree, thinned to 68k triangles for the web",
+      "license": "CC0",
+      "commercialUse": true
+    },
+    {
+      "id": "pachira_aquatica_01",
+      "path": "./assets/models/plants/pachira_aquatica_01.glb",
+      "source": "Poly Haven",
+      "url": "https://polyhaven.com/a/pachira_aquatica_01",
+      "title": "Money tree",
+      "license": "CC0",
+      "commercialUse": true
+    },
+    {
+      "id": "shrub_03",
+      "path": "./assets/models/plants/shrub_03.glb",
+      "source": "Poly Haven",
+      "url": "https://polyhaven.com/a/shrub_03",
+      "title": "Shrub",
+      "license": "CC0",
+      "commercialUse": true
+    },
+    {
+      "id": "shrub_04",
+      "path": "./assets/models/plants/shrub_04.glb",
+      "source": "Poly Haven",
+      "url": "https://polyhaven.com/a/shrub_04",
+      "title": "Shrub",
+      "license": "CC0",
+      "commercialUse": true
+    },
+    {
+      "id": "fern_02",
+      "path": "./assets/models/plants/fern_02.glb",
+      "source": "Poly Haven",
+      "url": "https://polyhaven.com/a/fern_02",
+      "title": "Fern",
+      "license": "CC0",
+      "commercialUse": true
+    },
+    {
+      "id": "calathea_orbifolia_01",
+      "path": "./assets/models/plants/calathea_orbifolia_01.glb",
+      "source": "Poly Haven",
+      "url": "https://polyhaven.com/a/calathea_orbifolia_01",
+      "title": "Calathea",
+      "license": "CC0",
+      "commercialUse": true
+    },
+    {
+      "id": "anthurium_botany_01",
+      "path": "./assets/models/plants/anthurium_botany_01.glb",
+      "source": "Poly Haven",
+      "url": "https://polyhaven.com/a/anthurium_botany_01",
+      "title": "Anthurium",
+      "license": "CC0",
+      "commercialUse": true
+    },
+    {
+      "id": "lambis_shell",
+      "path": "./assets/models/plants/lambis_shell.glb",
+      "source": "Poly Haven",
+      "url": "https://polyhaven.com/a/lambis_shell",
+      "title": "Conch shell",
+      "license": "CC0",
+      "commercialUse": true
+    },
+    {
+      "id": "rock_07",
+      "path": "./assets/models/reef/rock_07.glb",
+      "source": "Poly Haven",
+      "url": "https://polyhaven.com/a/rock_07",
+      "title": "Boulder (lagoon floor)",
+      "license": "CC0",
+      "commercialUse": true
+    },
+    {
+      "id": "rock_09",
+      "path": "./assets/models/reef/rock_09.glb",
+      "source": "Poly Haven",
+      "url": "https://polyhaven.com/a/rock_09",
+      "title": "Boulder (lagoon floor)",
+      "license": "CC0",
+      "commercialUse": true
+    },
+    {
+      "id": "namaqualand_boulder_03",
+      "path": "./assets/models/reef/namaqualand_boulder_03.glb",
+      "source": "Poly Haven",
+      "url": "https://polyhaven.com/a/namaqualand_boulder_03",
+      "title": "Boulder (lagoon floor)",
+      "license": "CC0",
+      "commercialUse": true
+    },
+    {
+      "id": "lily_petal",
+      "path": "./assets/models/lily_petal_diff.webp",
+      "source": "Made for this project (scripts/lily_tex.py)",
+      "title": "White lily petal texture and normal map (veins, midrib, green throat)",
+      "license": "Project-owned",
       "commercialUse": true
     }
   ]

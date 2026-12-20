@@ -504,6 +504,8 @@ export function createAbyssalOceanEngine({
   qualityPreset,
   sandDiffuseTex,
   sandNormalTex,
+  rippleDiffuseTex = null,
+  rippleNormalTex = null,
 }) {
   const gl = renderer.getContext();
   if (!gl.getExtension('EXT_color_buffer_float')) {
@@ -625,8 +627,9 @@ export function createAbyssalOceanEngine({
 
     const highT = Math.min(1, Math.max(0, (P.sunElev - 3.0) / 22.0));
     const r = 1.0;
-    const g = 0.44 + highT * 0.44;
-    const b = 0.10 + highT * 0.62;
+    // Low sun: amber gold (not red), so lit sand and water read golden rather than pink
+    const g = 0.60 + highT * 0.28;
+    const b = 0.26 + highT * 0.46;
     sunColor.set(r, g, b);
     // Midday: the light goes near white and the sky fill goes blue (daytime sets)
     const noonT = Math.min(1, Math.max(0, (P.sunElev - 25.0) / 30.0));
@@ -1075,6 +1078,10 @@ void main(){
       uL2: { value: CASC_L[2] },
       uSandDiff: { value: sandDiffuseTex },
       uSandNor: { value: sandNormalTex },
+      // Poly Haven aerial_beach_01: wind ripples in the sand, a few metres across
+      uRippleDiff: { value: rippleDiffuseTex || sandDiffuseTex },
+      uHaze: { value: new THREE.Vector4(0.8, 0.85, 0.9, 0.0) },
+      uRippleNor: { value: rippleNormalTex || sandNormalTex },
       uTime: { value: 0 },
       // Palm shadows and ambient occlusion baked in Blender (R/G: shadow at two sun angles, B: AO)
       uBake: { value: null },
@@ -1096,10 +1103,11 @@ void main(){
 in vec3 vW;
 in vec3 vN;
 uniform vec3 uCamPos, uSunColor;
-uniform sampler2D uDeriv1, uDeriv2, uSandDiff, uSandNor, uBake;
+uniform sampler2D uDeriv1, uDeriv2, uSandDiff, uSandNor, uRippleDiff, uRippleNor, uBake;
 uniform float uL1, uL2, uTime;
 uniform vec4 uBakeRect;
 uniform vec3 uBakeSel; // x: weight of R shadow, y: weight of G shadow, z: AO strength
+uniform vec4 uHaze;   // rgb: horizon colour (linear), w: density
 layout(location=0) out vec4 oC;
 
 vec2 slopeAt(vec2 p){
@@ -1121,30 +1129,48 @@ float causticTerm(vec3 wp){
 }
 
 void main(){
-  vec2 uv = vW.xz * 0.14;
-  vec3 sandRaw = texture(uSandDiff, uv).rgb;
-  // Normalize texture micro-variation around warm sunlit tropical golden-cream sand (NEVER muddy brown!)
-  float sandLum = dot(sandRaw, vec3(0.3, 0.59, 0.11));
-  float grainVar = mix(0.88, 1.12, sat(sandLum * 1.45));
-  vec3 sandNor = texture(uSandNor, uv).rgb * 2.0 - 1.0;
-
-  // Soft wind-sculpted fine sand ripples across the golden dunes
-  float duneRipple = sin(vW.x * 3.4 + fbm(vW.xz * 0.35, 2) * 3.0) * 0.055;
-  vec3 N = normalize(vN + vec3(sandNor.x + duneRipple, 0.0, sandNor.y) * 0.24);
-  vec3 V = normalize(uCamPos - vW);
-
-  // Sun-drenched warm golden tropical sand & warm caramel wet swash!
-  vec3 drySand = vec3(1.06, 0.87, 0.60) * grainVar;
-  vec3 wetSand = vec3(0.68, 0.54, 0.38) * grainVar;
+  // Two scales of photoscanned sand: fine grains up close (coast_sand, 1.7 m tile) and
+  // wind ripples further out (aerial_beach_01, 6 m tile). The grain detail fades with
+  // distance so far sand stays calm and never shimmers.
+  float camDist = length(uCamPos - vW);
+  float nearW = 1.0 - smoothstep(6.0, 40.0, camDist);
+  vec2 uvG = vW.xz * 0.6;
+  vec2 uvR = vW.xz * 0.165 + vec2(0.31, 0.17);
+  vec3 grainTex = texture(uSandDiff, uvG).rgb;
+  vec3 rippleTex = texture(uRippleDiff, uvR).rgb;
+  vec2 nG = texture(uSandNor, uvG).rg * 2.0 - 1.0;
+  vec2 nR = texture(uRippleNor, uvR).rg * 2.0 - 1.0;
+  float gLum = dot(grainTex, vec3(0.3, 0.59, 0.11));
+  float rLum = dot(rippleTex, vec3(0.3, 0.59, 0.11));
+  // Tropical coral sand colour. Up close the scan's own grain colour shows through
+  // (each grain lighter or darker, a few shell fragments); further out only the ripple scan's
+  // broad light/dark bands remain, so distant sand stays calm.
+  vec3 grainRel = grainTex / vec3(0.227, 0.174, 0.110);   // scan normalised to its mean (linear)
+  grainRel = mix(vec3(dot(grainRel, vec3(0.333))), grainRel, 0.35);       // keep its value, mute its tint
+  float rippleVar = clamp(1.0 + (rLum / 0.247 - 1.0) * 2.5, 0.72, 1.28);   // ripple scan mean lum 0.247 (linear)
+  vec3 grainVarC = mix(vec3(1.0), clamp(grainRel, vec3(0.55), vec3(1.45)), nearW * 0.85) * rippleVar;
+  float grainVar = dot(grainVarC, vec3(0.333));
+  vec2 nTS = nR * 0.8 + nG * 1.15 * nearW;
+  // Wet sand near the water flattens the ripples
   float swashEdge = 0.68 + 0.16 * sin(vW.z * 0.14 + uTime * 0.45) + 0.10 * fbm(vW.xz * 0.25, 2);
   float wetness = 1.0 - smoothstep(-0.05, swashEdge, vW.y);
-  vec3 alb = mix(drySand, wetSand, wetness * 0.78);
+  nTS *= mix(1.0, 0.45, wetness);
+  vec3 N = normalize(vN + vec3(nTS.x, 0.0, -nTS.y) * 0.55);
+  vec3 V = normalize(uCamPos - vW);
+
+  // Measured albedo of white coral sand is about 0.6-0.7 (not 1.0), which keeps grain
+  // and ripple shading visible instead of clipping to flat white in the sun
+  vec3 drySand = vec3(0.80, 0.755, 0.67) * grainVarC;
+  vec3 wetSand = vec3(0.50, 0.445, 0.36) * grainVarC;
+  vec3 alb = mix(drySand, wetSand, wetness * 0.85);
 
   // Realistic golden-hour wrap sunlight + luminous warm sky dome irradiance
   vec3 effSunDir = normalize(vec3(uSunDir.x, max(uSunDir.y, 0.28), uSunDir.z));
-  float ndl = sat(dot(N, effSunDir) * 0.72 + 0.28);
-  vec3 directSun = (uSunColor * 0.52 + vec3(0.55, 0.36, 0.16)) * ndl;
-  vec3 skyIrrad  = sampleSky(vec3(0.0, 1.0, 0.0), 0.9) * 0.72 + vec3(0.36, 0.24, 0.14);
+  // Sand is a rough diffuse surface: plain N.L with a little wrap for the grains'
+  // own light scattering, and the sky dome above as fill
+  float ndl = sat(dot(N, effSunDir) * 0.88 + 0.12);
+  vec3 directSun = uSunColor * 0.62 * ndl;
+  vec3 skyIrrad  = sampleSky(vec3(0.0, 1.0, 0.0), 0.9) * 0.9 + sampleSky(normalize(vec3(N.x, 0.35, N.z)), 0.9) * 0.25;
   float bakedShadow = 1.0, bakedAO = 1.0;
   if (uBakeSel.x + uBakeSel.y + uBakeSel.z > 0.0){
     vec2 buv = (vW.xz - uBakeRect.xy) / uBakeRect.zw;
@@ -1160,9 +1186,21 @@ void main(){
   vec3 col = alb * (directSun * 0.88 + skyIrrad * 0.78);
 
   if (vW.y >= -0.05){
-    // Delicate natural silica sand sheen (fine & subtle, never noisy bright pixels!)
-    float sparkle = pow(vhash(floor(vW.xz * 28.0)), 18.0) * (1.0 - wetness);
-    col += uSunColor * sparkle * 0.14;
+    // Rough-surface sheen of dry sand (GGX, roughness 0.75) and the odd quartz grain that
+    // catches the sun. Grain glints are 4 mm cells and fade out once a cell is smaller than a
+    // pixel, so they never shimmer in the distance.
+    {
+      vec3 Hs = normalize(uSunDir + V);
+      float nh = sat(dot(N, Hs)), a2s = 0.5625 * 0.5625;
+      float dS = a2s / (3.14159 * pow(nh * nh * (a2s - 1.0) + 1.0, 2.0));
+      float Fs = 0.04 + 0.96 * pow(1.0 - sat(dot(Hs, V)), 5.0);
+      col += uSunColor * dS * Fs * sat(dot(N, uSunDir)) * 0.22 * bakedShadow * (1.0 - wetness);
+      float foot = max(length(dFdx(vW.xz)), length(dFdy(vW.xz)));
+      float gFade = 1.0 - smoothstep(0.003, 0.012, foot);
+      vec2 cell = floor(vW.xz * 250.0);
+      float gl = pow(vhash(cell), 60.0) * pow(sat(dot(reflect(-V, normalize(N + (vec3(vhash(cell + 7.1), 0.0, vhash(cell + 3.3)) - 0.5) * 1.2)), uSunDir)), 24.0);
+      col += uSunColor * gl * gFade * bakedShadow * (1.0 - wetness) * 6.0;
+    }
 
     // Glistening wet swash sand mirrors the sunset sky & blazing sun!
     float wetSpecMask = wetness * smoothstep(-0.05, 0.08, vW.y);
@@ -1177,8 +1215,9 @@ void main(){
       col += uSunColor * sunGlint * wetSpecMask * 0.72;
     }
     float dist = length(uCamPos - vW);
-    float fogF = 1.0 - exp(-dist * dist * 0.000000010);
-    col = mix(col, sampleSky(normalize(vW - uCamPos), 0.35), sat(fogF));
+    // Same humid-air haze as the models (sceneA fog), toward the photo's horizon colour
+    float fogF = 1.0 - exp(-dist * dist * uHaze.w * uHaze.w);
+    col = mix(col, uHaze.rgb, sat(fogF));
   } else {
     // Bright shallow tropical seabed with dancing golden refracted-ray FFT caustics!
     float depth = -vW.y;
@@ -1500,6 +1539,16 @@ void main(){
         float pz = -(viewMatrix*vec4(pos, 1.0)).z;
         float sz = linearZ(texture(uSceneDepth, up).r);
         if (sz < pz && pz - sz < sl*2.6 + 1.1){
+          // Refine the hit (binary search back along the last step) so small things
+          // close to the water, like flowers and trunks, reflect in the right place
+          vec3 lo = pos - R*(sl/1.30), hi = pos;
+          for (int j = 0; j < 5; j++){
+            vec3 mid = (lo + hi)*0.5;
+            vec4 cm = projectionMatrix*viewMatrix*vec4(mid, 1.0);
+            vec2 um = cm.xy/cm.w*0.5 + 0.5;
+            float mz = -(viewMatrix*vec4(mid, 1.0)).z;
+            if (linearZ(texture(uSceneDepth, um).r) < mz){ hi = mid; up = um; } else lo = mid;
+          }
           vec2 e = abs(up - 0.5)*2.0;
           float edge = 1.0 - sat(max(e.x, e.y)*6.0 - 5.0);
           refl = mix(refl, texture(uSceneColor, up).rgb, edge * ssrDistFade * (1.0 - sat(rough*2.4)));
@@ -1907,13 +1956,18 @@ void main(){
 
   col += texture(uBloom, dropUv).rgb * uBloomStr;
   col *= uExposure;
+  // Golden sets: daylight white balance, the way a camera set to daylight records a low sun.
+  // The photographed skies were balanced neutral; this puts back the amber of the light.
+  col *= mix(vec3(1.0), vec3(1.16, 0.90, 0.58), clamp(uGolden, 0.0, 1.0));
   col = aces(max(col, vec3(0.0)));
   // Colour grade per set. Daylight: clean saturation and contrast, neutral like a camera.
   // Golden (dusk set only): warmth in the highlights, a hint of teal in the shadows.
   float lumG = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = mix(vec3(lumG), col, mix(1.10, 1.14, uGolden));
   col = mix(col, col * col * (3.0 - 2.0 * col), mix(0.28, 0.35, uGolden));
-  col *= mix(vec3(1.0), mix(vec3(0.97, 1.00, 1.03), vec3(1.05, 0.99, 0.90), smoothstep(0.15, 0.85, lumG)), uGolden);
+  // Golden: amber highlights and mids, deeper teal-blue shadows (split tone like golden-hour photos)
+  vec3 goldTone = mix(vec3(0.92, 0.98, 1.04), vec3(1.10, 0.97, 0.74), smoothstep(0.08, 0.75, lumG));
+  col *= mix(vec3(1.0), goldTone, uGolden);
   col = clamp(col, 0.0, 1.0);
   // Hidden cut between sets: a flash of sunlight or a dip through water
   col = mix(col, uFlashColor, uFlash);
@@ -2179,6 +2233,12 @@ void main(){
     allocTargets,
     renderFrame,
     setGrade(golden) { finalPass.u.uGolden.value = golden; },
+    setHaze(r, g, b, density) {
+      if (!sceneA.fog) sceneA.fog = new THREE.FogExp2(0xffffff, density);
+      sceneA.fog.color.setRGB(r, g, b, THREE.LinearSRGBColorSpace);
+      sceneA.fog.density = density;
+      seabedMat.uniforms.uHaze.value.set(r, g, b, density);
+    },
     /** Baked palm shadows / AO from Blender: tex, rect {x0,z0,w,d}, sel [shadowR, shadowG, ao] */
     setBakedLight(tex, rect) {
       seabedMat.uniforms.uBake.value = tex;
