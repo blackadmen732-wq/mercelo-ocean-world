@@ -24,7 +24,48 @@ export function shoreXAt(z) {
   return 27.0 + 9.5 * Math.sin((z + 18.0) * 0.024) + 0.0020 * dz * dz;
 }
 
+// A small stream runs out of the trees, across the beach and into the sea at the north end
+export const STREAM = { z0: 22.0, sEnd: 80.0 };
+export function streamZAt(x) {
+  return STREAM.z0 + 3.2 * Math.sin(x * 0.075) + 1.5 * Math.sin(x * 0.19 + 1.3);
+}
+const sstepJ = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+export function streamHalfWidth(s) { return 2.3 + 0.03 * Math.max(0, 50 - s); }
+export function streamBedAt(s) { return -0.45 + 0.05 * Math.max(s, 0) - 0.04 * Math.max(-s, 0); }
+export function streamWaterAt(s) { return Math.max(streamBedAt(s) + 0.26, 0.0); }
+function carveStream(x, z, h) {
+  const s = x - shoreXAt(z);
+  if (s < -8 || s > STREAM.sEnd) return h;
+  const d = Math.abs(z - streamZAt(x));
+  const hw = streamHalfWidth(s);
+  if (d > hw + 14) return h;
+  const bed = streamBedAt(s);
+  const q = d / hw;
+  const bank = d < hw ? bed - 0.28 * (1 - q * q) : bed + (d - hw) * 0.36;
+  const w = sstepJ(-8, -1, s) * (1 - sstepJ(STREAM.sEnd - 8, STREAM.sEnd, s));
+  return h + (Math.min(h, bank) - h) * w;
+}
+
 export function beachHeightAt(x, z) {
+  return carveStream(x, z, beachHeightBase(x, z));
+}
+
+// Ground normals straight from the height function (central differences), so the coarse
+// ground and the fine stream patch shade the same where they meet
+function setGroundNormals(geo, e = 0.6) {
+  const pos = geo.attributes.position;
+  const nor = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), z = pos.getZ(i);
+    const dx = (beachHeightAt(x + e, z) - beachHeightAt(x - e, z)) / (2 * e);
+    const dz = (beachHeightAt(x, z + e) - beachHeightAt(x, z - e)) / (2 * e);
+    const l = Math.hypot(dx, 1, dz);
+    nor[i * 3] = -dx / l; nor[i * 3 + 1] = 1 / l; nor[i * 3 + 2] = -dz / l;
+  }
+  geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+}
+
+function beachHeightBase(x, z) {
   const s = x - shoreXAt(z);
   const ripples =
     Math.sin(x * 0.16 + z * 0.12) * 0.14 +
@@ -63,7 +104,22 @@ float shoreXAt(float z){
   return 27.0 + 9.5 * sin((z + 18.0) * 0.024) + 0.0020 * dz * dz;
 }
 
+float streamZAt(float x){ return 22.0 + 3.2 * sin(x * 0.075) + 1.5 * sin(x * 0.19 + 1.3); }
+float beachHeightBase(vec2 p);
 float beachHeightAt(vec2 p){
+  float h = beachHeightBase(p);
+  float s = p.x - shoreXAt(p.y);
+  if (s < -8.0 || s > 80.0) return h;
+  float d = abs(p.y - streamZAt(p.x));
+  float hw = 2.3 + 0.03 * max(0.0, 50.0 - s);
+  if (d > hw + 14.0) return h;
+  float bed = -0.45 + 0.05 * max(s, 0.0) - 0.04 * max(-s, 0.0);
+  float q = d / hw;
+  float bank = d < hw ? bed - 0.28 * (1.0 - q * q) : bed + (d - hw) * 0.36;
+  float w = smoothstep(-8.0, -1.0, s) * (1.0 - smoothstep(72.0, 80.0, s));
+  return h + (min(h, bank) - h) * w;
+}
+float beachHeightBase(vec2 p){
   float s = p.x - shoreXAt(p.y);
   float ripples = sin(p.x * 0.16 + p.y * 0.12) * 0.14 + cos(p.x * 0.07 - p.y * 0.19) * 0.18;
   if (s >= 0.0){
@@ -619,6 +675,7 @@ export function createAbyssalOceanEngine({
   const rimLight = new THREE.DirectionalLight(0xffc878, 1.35);
   // Warm sunlit sky + warm golden sand ground bounce (lights up palms, boat & flowers!)
   const hemiLight = new THREE.HemisphereLight(0xffdcb2, 0x9c7b50, 1.65);
+  const shadowState = { on: false, live: true, dirty: false, center: new THREE.Vector3(42, 0, -27) };
 
   function updateSun() {
     const el = (P.sunElev * Math.PI) / 180;
@@ -1061,7 +1118,7 @@ void main(){
       const z = pos.getZ(i);
       pos.setY(i, beachHeightAt(x, z));
     }
-    seabedGeo.computeVertexNormals();
+    setGroundNormals(seabedGeo);
   }
 
   const seabedMat = new THREE.RawShaderMaterial({
@@ -1085,6 +1142,10 @@ void main(){
       uTime: { value: 0 },
       // Palm shadows and ambient occlusion baked in Blender (R/G: shadow at two sun angles, B: AO)
       uBake: { value: null },
+      uShadowMap: { value: null },
+      uShadowMat: { value: new THREE.Matrix4() },
+      uShadowOn: { value: 0 },
+      uShadowTexel: { value: new THREE.Vector2(1 / 2048, 1 / 2048) },
       uBakeRect: { value: new THREE.Vector4(0, 0, 1, 1) },
       uBakeSel: { value: new THREE.Vector3(0, 0, 0) },
     },
@@ -1099,15 +1160,34 @@ void main(){
   vN = normalize(mat3(modelMatrix)*normal);
   gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0);
 }`,
-    fragmentShader: `${GL_HEAD}${GL_NOISE}${GL_SKY_SAMPLE}
+    fragmentShader: `${GL_HEAD}${GL_BEACH}${GL_NOISE}${GL_SKY_SAMPLE}
 in vec3 vW;
 in vec3 vN;
 uniform vec3 uCamPos, uSunColor;
 uniform sampler2D uDeriv1, uDeriv2, uSandDiff, uSandNor, uRippleDiff, uRippleNor, uBake;
 uniform float uL1, uL2, uTime;
 uniform vec4 uBakeRect;
+// Live sun shadows of palms, trees and plants (three.js shadow map of the sun light, RGBA-packed depth)
+uniform sampler2D uShadowMap;
+uniform mat4 uShadowMat;
+uniform float uShadowOn;
+uniform vec2 uShadowTexel;
+float unpackDepthRGBA(vec4 v){ return dot(v, vec4(255.0/256.0/vec3(1.0, 256.0, 65536.0), 1.0/16777216.0)); }
+float sunShadow(vec3 wp){
+  vec4 sc = uShadowMat * vec4(wp, 1.0);
+  sc.xyz /= sc.w;
+  if (sc.x < 0.0 || sc.x > 1.0 || sc.y < 0.0 || sc.y > 1.0 || sc.z > 1.0) return 1.0;
+  float sum = 0.0;
+  // 5x5 filter: the sun is a disc half a degree wide, so frond shadows have soft edges
+  for (int i = -2; i <= 2; i++) for (int j = -2; j <= 2; j++){
+    float d = unpackDepthRGBA(texture(uShadowMap, sc.xy + vec2(float(i), float(j)) * uShadowTexel * 0.9));
+    sum += step(sc.z - 0.0012, d);
+  }
+  return sum / 25.0;
+}
 uniform vec3 uBakeSel; // x: weight of R shadow, y: weight of G shadow, z: AO strength
 uniform vec4 uHaze;   // rgb: horizon colour (linear), w: density
+uniform vec4 uCutRect; // x0, z0, x1, z1: ground drawn by the stream patch instead
 layout(location=0) out vec4 oC;
 
 vec2 slopeAt(vec2 p){
@@ -1129,6 +1209,7 @@ float causticTerm(vec3 wp){
 }
 
 void main(){
+  if (vW.x > uCutRect.x && vW.x < uCutRect.z && vW.z > uCutRect.y && vW.z < uCutRect.w) discard;
   // Two scales of photoscanned sand: fine grains up close (coast_sand, 1.7 m tile) and
   // wind ripples further out (aerial_beach_01, 6 m tile). The grain detail fades with
   // distance so far sand stays calm and never shimmers.
@@ -1154,6 +1235,16 @@ void main(){
   // Wet sand near the water flattens the ripples
   float swashEdge = 0.68 + 0.16 * sin(vW.z * 0.14 + uTime * 0.45) + 0.10 * fbm(vW.xz * 0.25, 2);
   float wetness = 1.0 - smoothstep(-0.05, swashEdge, vW.y);
+  {
+    // sand soaked along the stream's banks, darker right at the water's edge
+    float sS = vW.x - shoreXAt(vW.z);
+    if (sS > -4.0 && sS < 80.0){
+      float dS = abs(vW.z - streamZAt(vW.x));
+      float hwS = 2.3 + 0.03 * max(0.0, 50.0 - sS);
+      float wetS = 1.0 - smoothstep(hwS * 0.85, hwS + 1.4 + 0.5 * fbm(vW.xz * 0.6, 2), dS);
+      wetness = max(wetness, wetS * 0.95);
+    }
+  }
   nTS *= mix(1.0, 0.45, wetness);
   vec3 N = normalize(vN + vec3(nTS.x, 0.0, -nTS.y) * 0.55);
   vec3 V = normalize(uCamPos - vW);
@@ -1180,6 +1271,11 @@ void main(){
       if (sel > 0.0) bakedShadow = mix(1.0, (bk.r * uBakeSel.x + bk.g * uBakeSel.y) / sel, min(sel, 1.0));
       bakedAO = mix(1.0, bk.b, uBakeSel.z);
     }
+  }
+  if (uShadowOn > 0.5){
+    // the lit sand gets a lifted low sun (effSunDir), so at sunset the shade is lifted to match
+    float floorS = 0.42 * (1.0 - smoothstep(0.08, 0.4, uSunDir.y));
+    bakedShadow *= mix(floorS, 1.0, sunShadow(vW + vN * 0.03));
   }
   directSun *= bakedShadow;
   skyIrrad *= bakedAO;
@@ -1242,6 +1338,29 @@ void main(){
 }`,
   });
   const seabedMesh = new THREE.Mesh(seabedGeo, seabedMat);
+
+  // High-resolution ground where the stream cuts across the beach (the main ground mesh has
+  // 4 m cells, too coarse for a 3 m wide stream bed). Same sand material and uniforms; the
+  // main ground skips this rectangle so the two never overlap.
+  const SP = { x0: 28, x1: 124, z0: 4, z1: 42, step: 0.35 };
+  seabedMat.uniforms.uCutRect = { value: new THREE.Vector4(SP.x0 + 0.6, SP.z0 + 0.6, SP.x1 - 0.6, SP.z1 - 0.6) };
+  const streamGroundGeo = new THREE.PlaneGeometry(SP.x1 - SP.x0, SP.z1 - SP.z0, Math.round((SP.x1 - SP.x0) / SP.step), Math.round((SP.z1 - SP.z0) / SP.step));
+  streamGroundGeo.rotateX(-Math.PI / 2);
+  streamGroundGeo.translate((SP.x0 + SP.x1) / 2, 0, (SP.z0 + SP.z1) / 2);
+  {
+    const pos = streamGroundGeo.attributes.position;
+    for (let i = 0; i < pos.count; i++) pos.setY(i, beachHeightAt(pos.getX(i), pos.getZ(i)));
+    setGroundNormals(streamGroundGeo);
+  }
+  const streamGroundMat = new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    side: THREE.FrontSide,
+    vertexShader: seabedMat.vertexShader,
+    fragmentShader: seabedMat.fragmentShader,
+    // the same uniform objects as the main ground, so every per-frame update reaches both
+    uniforms: Object.assign({}, seabedMat.uniforms, { uCutRect: { value: new THREE.Vector4(0, 0, 0, 0) } }),
+  });
+  const streamGroundMesh = new THREE.Mesh(streamGroundGeo, streamGroundMat);
 
   /* ── Camera-Centred Exponential Radial Ocean Mesh ────────────────────── */
   const OCEAN_RINGS = qualityPreset.rings || 175;
@@ -1671,7 +1790,7 @@ void main(){
   /* ── Scenes + Real Golden-Hour PMREM Environment Map ─────────────────── */
   const sceneA = new THREE.Scene();
   sceneA.environment = buildGoldenHourEnvMap(renderer);
-  sceneA.add(skyMesh, seabedMesh, dirLight, rimLight, hemiLight);
+  sceneA.add(skyMesh, seabedMesh, streamGroundMesh, dirLight, rimLight, hemiLight);
 
   const sceneO = new THREE.Scene();
   sceneO.add(oceanMesh, sprayPoints);
@@ -2166,9 +2285,24 @@ void main(){
     finalPass.u.uSunScreen.value.set(sunWorldTmp.x * 0.5 + 0.5, sunWorldTmp.y * 0.5 + 0.5);
     finalPass.u.uSunVis.value = !underwater && sunOnScreen ? 1.0 : 0.0;
 
+    if (shadowState.on) {
+      // The shadow light sits on the real sun direction, aimed at the shaded patch of beach
+      dirLight.target.position.copy(shadowState.center);
+      dirLight.target.updateMatrixWorld();
+      dirLight.position.copy(shadowState.center).addScaledVector(sunDir, 150);
+      renderer.shadowMap.autoUpdate = shadowState.live;
+      if (shadowState.dirty) { renderer.shadowMap.needsUpdate = true; shadowState.dirty = false; }
+    } else if (renderer.shadowMap.enabled) {
+      renderer.shadowMap.autoUpdate = false;
+    }
     renderer.setRenderTarget(sceneRT);
     renderer.clear(true, true, false);
     renderer.render(sceneA, camera);
+    if (shadowState.on && dirLight.shadow.map) {
+      seabedMat.uniforms.uShadowMap.value = dirLight.shadow.map.texture;
+      seabedMat.uniforms.uShadowMat.value.copy(dirLight.shadow.matrix);
+      seabedMat.uniforms.uShadowOn.value = 1;
+    }
 
     renderer.setRenderTarget(mainRT);
     blitPass.u.uColor.value = sceneRT.texture;
@@ -2243,6 +2377,30 @@ void main(){
     setBakedLight(tex, rect) {
       seabedMat.uniforms.uBake.value = tex;
       if (rect) seabedMat.uniforms.uBakeRect.value.set(rect.x0, rect.z0, rect.w, rect.d);
+    },
+    /** Live sun shadows over a patch of ground. casters: objects whose meshes cast. live: redraw every frame (else once). */
+    setSunShadows({ on = false, live = true, center = null, half = 60, mapSize = 2048 } = {}) {
+      shadowState.on = on;
+      shadowState.live = live;
+      if (!on) { seabedMat.uniforms.uShadowOn.value = 0; return; }
+      if (!renderer.shadowMap.enabled) {
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        dirLight.castShadow = true;
+        sceneA.add(dirLight.target);
+      }
+      if (dirLight.shadow.mapSize.x !== mapSize) {
+        dirLight.shadow.mapSize.set(mapSize, mapSize);
+        if (dirLight.shadow.map) { dirLight.shadow.map.dispose(); dirLight.shadow.map = null; }
+      }
+      const cam = dirLight.shadow.camera;
+      cam.left = -half; cam.right = half; cam.top = half; cam.bottom = -half; cam.near = 1; cam.far = 260;
+      cam.updateProjectionMatrix();
+      dirLight.shadow.bias = -0.0008;
+      dirLight.shadow.normalBias = 0.02;
+      if (center) shadowState.center.set(center.x, 0, center.z);
+      seabedMat.uniforms.uShadowTexel.value.set(1 / mapSize, 1 / mapSize);
+      shadowState.dirty = true;
     },
     setBakeSel(r, g, ao) {
       seabedMat.uniforms.uBakeSel.value.set(seabedMat.uniforms.uBake.value ? r : 0, seabedMat.uniforms.uBake.value ? g : 0, seabedMat.uniforms.uBake.value ? ao : 0);

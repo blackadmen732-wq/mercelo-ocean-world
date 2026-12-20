@@ -15,7 +15,8 @@ import { shoreXAt, beachHeightAt } from '../ocean/abyssalEngine.js';
 
 const SHOT_CYCLE = ['horizon', 'beach', 'wave', 'flowers', 'sailboat', 'horizon'];
 
-export function createCinematographer(camera, { getSailboatPos, getWaterHeight, getWave }) {
+export function createCinematographer(camera, { getSailboatPos, getWaterHeight, getWave, getPalmCrown }) {
+  const crownTmp = new THREE.Vector3();
   const pos = new THREE.Vector3();
   const target = new THREE.Vector3();
   const desiredPos = new THREE.Vector3();
@@ -251,6 +252,43 @@ export function createCinematographer(camera, { getSailboatPos, getWaterHeight, 
       outPos.set(-6.0 + drift, 2.4, 10.0);
       outTarget.set(-8.0 + drift * 0.4, 1.4, -98.0);
       desiredFov = 42 + fovPad;
+      return;
+    }
+
+    if (shot === 'waterline') {
+      // Right at the water's edge, a hand's height above the sand: a small wave runs up the
+      // white sand toward the lens, foams, and slides back, with drops flying off it
+      const z0 = -30.0 + Math.sin(time * 0.05) * 3.0;
+      const sx = shoreXAt(z0);
+      const waterH = getWaterHeight ? getWaterHeight() : 0;
+      outPos.set(sx - 2.5, Math.max(beachHeightAt(sx - 2.5, z0) + 0.35, waterH + 0.22), z0 + 2.0);
+      outTarget.set(sx - 14.0, 0.25, z0 - 5.0);
+      desiredFov = 46 + fovPad;
+      return;
+    }
+
+    if (shot === 'palmtop') {
+      // From the top of a palm, looking down past its fronds at its own shadow moving on the sand
+      if (getPalmCrown) {
+        getPalmCrown(9, crownTmp);
+        const a = time * 0.04;
+        outPos.set(crownTmp.x + 1.4 + Math.sin(a) * 0.4, crownTmp.y + 1.6, crownTmp.z + 1.2 + Math.cos(a) * 0.4);
+        outTarget.set(crownTmp.x - 2.0, beachHeightAt(crownTmp.x - 2.0, crownTmp.z - 4.5), crownTmp.z - 4.5);
+        desiredFov = 58 + fovPad;
+        return;
+      }
+    }
+
+    if (shot === 'stream') {
+      // At the stream's mouth on the beach, low, looking up the clear stream into the trees
+      // standing in the shallow stream itself, so no plant is in front of the lens
+      const x = shoreXAt(22.0) + 3.0 + Math.sin(time * 0.06) * 1.2;
+      const zc = 22.0 + 3.2 * Math.sin(x * 0.075) + 1.5 * Math.sin(x * 0.19 + 1.3);
+      outPos.set(x, beachHeightAt(x, zc) + 1.9, zc);
+      const xt = x + 30.0;
+      const zt = 22.0 + 3.2 * Math.sin(xt * 0.075) + 1.5 * Math.sin(xt * 0.19 + 1.3);
+      outTarget.set(xt, beachHeightAt(xt, zt) + 0.6, zt);
+      desiredFov = 52 + fovPad;
       return;
     }
 

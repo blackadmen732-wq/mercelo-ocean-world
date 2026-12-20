@@ -9,9 +9,9 @@ import { createBeachPalms } from './world/beachPalms.js';
 import { createFloatingLilies } from './world/lilies.js';
 import { createReef } from './world/reef.js';
 import { createBreakingWave } from './world/breakingWave.js';
+import { createStream } from './world/stream.js';
 import { createBeachPlants } from './world/plants.js';
 import { SETS, SET_BY_ID } from './sets/sets.js';
-import { BAKE_REGION } from './world/bakeRegion.js';
 import { createCinematographer } from './engine/cinematographer.js';
 import { getAssetLoadStatus, releaseSection, releasedSections } from './engine/assetPipeline.js';
 import { probeDevice, pickTier, createFrameGovernor, saveMeasuredTier } from './engine/deviceProfile.js';
@@ -19,7 +19,7 @@ import { attachGlass } from './ui/glass.js';
 
 /* Model groups the sets can show. A set shows only its own groups; the set playing
  * now loads first and the next one loads while this one plays. */
-const ALL_SECTIONS = ['flowers', 'lilies', 'palms', 'plants', 'yacht', 'birds', 'reef', 'surfwave'];
+const ALL_SECTIONS = ['flowers', 'lilies', 'palms', 'plants', 'yacht', 'birds', 'reef', 'surfwave', 'stream'];
 
 function showPosterOnly(reason) {
   document.documentElement.classList.add('world-static');
@@ -170,6 +170,7 @@ function boot() {
   const lilies = createFloatingLilies(engine);
   const reef = createReef();
   const surfWave = createBreakingWave(engine);
+  const stream = createStream();
   const plants = createBeachPlants({ density: qualityKey === 'lightweight' ? 0.45 : qualityKey === 'balanced' ? 0.8 : 1 });
 
   engine.sceneA.add(flowers.group);
@@ -182,12 +183,14 @@ function boot() {
   engine.sceneA.add(lilies.group);
   engine.sceneA.add(reef.group);
   engine.sceneA.add(surfWave.group);
+  engine.sceneA.add(stream.group);
   engine.sceneA.add(plants.group);
 
   let latestWaterH = 0;
   const director = createCinematographer(camera, {
     getSailboatPos: (out) => sailboat.getPosition(out),
     getWave: () => (surfWave.group.visible ? surfWave.state : null),
+    getPalmCrown: (i, out) => beachPalms.getCrown(i, out),
     getWaterHeight: () => latestWaterH,
   });
 
@@ -292,29 +295,19 @@ function boot() {
       const hz = tex.userData.horizon, g = tex.userData.gain * 0.95;
       engine.setHaze(hz[0] * g, hz[1] * g, hz[2] * g, set.haze ?? 0.0014);
     }
-    engine.setBakeSel(...(set.bake || [0, 0, 0]));
-    director.setMode(set.shot, true);
+    // Sun shadows of the palms, trees and plants, drawn from the real sun direction, so they
+    // always match the trees and the fronds' shadows move with the wind (phones: drawn once)
+    const shaded = (set.sections || []).includes('palms');
+    engine.setSunShadows({ on: shaded, live: qualityKey !== 'lightweight', center: { x: 42, z: -27 }, half: 62, mapSize: qualityKey === 'lightweight' ? 1024 : 2048 });
+    // show the set's models first, so shots that follow a model (the wave) frame it at once
     updateSectionVisibility(set);
+    director.setMode(set.shot, true);
     if ((set.sections || []).includes('surfwave')) surfWave.restart();
     refreshAllSliders();
   }
 
-  // Palm shadows and AO baked in Blender; loads with the first set that shows palms
-  let bakeRequested = false;
-  function loadBake() {
-    if (bakeRequested) return;
-    bakeRequested = true;
-    new THREE.TextureLoader().load('./assets/bake/palm_light.webp', (tex) => {
-      tex.colorSpace = THREE.NoColorSpace;
-      tex.anisotropy = 4;
-      engine.setBakedLight(tex, BAKE_REGION);
-      engine.setBakeSel(...(currentSet.bake || [0, 0, 0]));
-    });
-  }
-
   function preloadSet(set) {
     if (!set) return;
-    if (set.bake) loadBake();
     loadSky(set.sky);
     (set.sections || []).forEach(releaseSection);
   }
@@ -594,6 +587,7 @@ function boot() {
     birds: seabirds.group,
     reef: reef.group,
     surfwave: surfWave.group,
+    stream: stream.group,
     plants: plants.group,
   };
   function updateSectionVisibility(set) {
@@ -662,6 +656,7 @@ function boot() {
     lilies.update(elapsed, dt);
     reef.update(elapsed, dt);
     surfWave.update(elapsed, dt);
+    stream.update(elapsed);
     if (plants.group.visible) plants.update(elapsed);
     sailboat.update(elapsed, dt);
     farBoats.forEach((b) => b.update(elapsed, dt));

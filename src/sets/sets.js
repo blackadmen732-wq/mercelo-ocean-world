@@ -4,13 +4,12 @@
  * between them through a flash of sunlight or a dip through the water, so the jump
  * is hidden instead of the camera flying across one big world.
  *
- * sky:        which photographed sky ('day', 'sunset', 'goldrays' or 'goldclear')
+ * sky:        which photographed sky ('day', 'goldrays' or 'goldclear')
  * sun:        daytime sets: azim = where the midday photo's sun is turned to, in degrees
- *             (its elevation is the photo's own, 48 deg; the palm-shadow bake matches it)
+ *             (its elevation is the photo's own, 48 deg)
  * golden:     0 = neutral camera grade, 1 = golden-hour grade
  * params:     water and light settings for this set
  * sections:   which model groups this set shows
- * bake:       [shadow at the high sun, shadow at the mid sun, AO] from the Blender bake
  * cut:        'light' or 'water' (how the cut into this set is hidden)
  */
 
@@ -37,7 +36,6 @@ export const SETS = [
     golden: 0,
     params: { ...DAY_WATER, clarity: 2.1, amplitude: 0.55, choppiness: 1.1, surfHeight: 0.35, foamAmount: 0.4 },
     sections: ['palms', 'plants'],
-    bake: [1, 0, 1],
     cut: 'light',
   },
   {
@@ -61,7 +59,6 @@ export const SETS = [
     golden: 0,
     params: { ...DAY_WATER, clarity: 1.8, amplitude: 0.8, surfHeight: 0.8, foamAmount: 0.8, exposure: 0.86 },
     sections: ['palms', 'plants'],
-    bake: [1, 0, 1],
     cut: 'light',
   },
   {
@@ -73,7 +70,6 @@ export const SETS = [
     golden: 0,
     params: { ...DAY_WATER, amplitude: 0.9, surfHeight: 1.0, foamAmount: 1.2 },
     sections: ['palms', 'plants'],
-    bake: [0, 1, 1],
     cut: 'light',
   },
   {
@@ -85,7 +81,6 @@ export const SETS = [
     golden: 0,
     params: { ...DAY_WATER, exposure: 0.95 },
     sections: ['palms', 'plants'],
-    bake: [0, 1, 1],
     cut: 'light',
   },
   {
@@ -100,6 +95,39 @@ export const SETS = [
     cut: 'light',
   },
   {
+    id: 'waterline',
+    label: 'Water over white sand',
+    shot: 'waterline',
+    sky: 'day',
+    sun: { azim: 230 },
+    golden: 0,
+    params: { ...DAY_WATER, clarity: 2.4, amplitude: 0.5, surfHeight: 1.1, foamAmount: 0.9, exposure: 0.82 },
+    sections: ['palms', 'plants'],
+    cut: 'water',
+  },
+  {
+    id: 'palmtop',
+    label: 'Palm top',
+    shot: 'palmtop',
+    sky: 'day',
+    sun: { azim: 240 },
+    golden: 0,
+    params: { ...DAY_WATER, clarity: 2.0 },
+    sections: ['palms', 'plants'],
+    cut: 'light',
+  },
+  {
+    id: 'river',
+    label: 'Stream in the trees',
+    shot: 'stream',
+    sky: 'day',
+    sun: { azim: 225 },
+    golden: 0,
+    params: { ...DAY_WATER, clarity: 2.0 },
+    sections: ['palms', 'plants', 'stream'],
+    cut: 'light',
+  },
+  {
     id: 'curl',
     label: 'Curling wave',
     shot: 'waveface',
@@ -109,18 +137,6 @@ export const SETS = [
     params: { ...DAY_WATER, clarity: 1.1, absorbR: 0.48, absorbG: 0.07, absorbB: 0.06, sssStrength: 4.2, amplitude: 0.55, surfHeight: 0.9, foamAmount: 0.7 },
     scatter: '#06507a',
     sections: ['surfwave', 'birds'],
-    cut: 'water',
-  },
-  {
-    id: 'tube',
-    label: 'Under the curl',
-    shot: 'barrel',
-    sky: 'day',
-    sun: { azim: 195 },
-    golden: 0,
-    params: { ...DAY_WATER, clarity: 1.1, absorbR: 0.48, absorbG: 0.07, absorbB: 0.06, sssStrength: 4.2, amplitude: 0.5, surfHeight: 0.9, foamAmount: 0.7 },
-    scatter: '#06507a',
-    sections: ['surfwave', 'palms'],
     cut: 'water',
   },
   {
@@ -173,7 +189,6 @@ export const SETS = [
     golden: 1,
     params: {},
     sections: ['palms', 'plants'],
-    bake: [0, 0, 1],
     cut: 'light',
   },
 ];

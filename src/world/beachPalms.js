@@ -124,6 +124,12 @@ export function createBeachPalms() {
           if (!obj.isMesh || !obj.material) return;
           obj.material = obj.material.clone();
           addFrondWind(obj.material, windU, p.crown, p.height, p.phase);
+          // Casts a live sun shadow; the shadow pass uses the same frond wind, so the shade moves
+          obj.castShadow = true;
+          const dm = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide, map: obj.material.map || null, alphaTest: obj.material.alphaTest || (obj.material.transparent ? 0.4 : 0) });
+          addFrondWind(dm, windU, p.crown, p.height, p.phase);
+          dm.customProgramCacheKey = () => 'palmwinddepth';
+          obj.customDepthMaterial = dm;
         });
       });
     })
@@ -137,5 +143,12 @@ export function createBeachPalms() {
     });
   }
 
-  return { group, update };
+  // Crown of one palm (for the shot looking down from the top of a palm)
+  function getCrown(i, out) {
+    const p = palms[i % palms.length];
+    if (p.crown) return out.copy(p.crown);
+    return out.set(p.root.position.x, p.root.position.y + p.height * 0.92, p.root.position.z);
+  }
+
+  return { group, update, getCrown, count: palms.length };
 }

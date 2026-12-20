@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { loadCachedGLTF } from '../engine/assetPipeline.js';
-import { shoreXAt, beachHeightAt } from '../ocean/abyssalEngine.js';
+import { shoreXAt, beachHeightAt, streamZAt, streamHalfWidth } from '../ocean/abyssalEngine.js';
 
 /**
  * Green undergrowth and beach details, all Poly Haven photoscanned models (CC0):
@@ -14,13 +14,28 @@ import { shoreXAt, beachHeightAt } from '../ocean/abyssalEngine.js';
 let seed = 1234;
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 
-// s = metres inland from the waterline (negative = in the water)
-function scatter(n, { zMin, zMax, sMin, sMax, scaleMin, scaleMax }) {
+// s = metres inland from the waterline (negative = in the water). Nothing grows in the
+// stream bed; 'bank' kinds grow along the stream's banks instead (d = metres from the bank).
+function inStream(x, z) {
+  const s = x - shoreXAt(z);
+  return s > -8 && s < 80 && Math.abs(z - streamZAt(x)) < streamHalfWidth(s) + 0.9;
+}
+function scatter(n, { zMin, zMax, sMin, sMax, scaleMin, scaleMax, bank, dMin = 1, dMax = 7 }) {
   const out = [];
-  for (let i = 0; i < n; i++) {
-    const z = zMin + rnd() * (zMax - zMin);
-    const s = sMin + rnd() * (sMax - sMin);
-    const x = shoreXAt(z) + s;
+  let tries = 0;
+  while (out.length < n && tries++ < n * 30) {
+    let x, z;
+    if (bank) {
+      // walk along the stream, then step out to one bank
+      const s0 = sMin + rnd() * (sMax - sMin);
+      x = shoreXAt(22) + s0;
+      const side = rnd() < 0.5 ? -1 : 1;
+      z = streamZAt(x) + side * (streamHalfWidth(s0) + dMin + rnd() * (dMax - dMin));
+    } else {
+      z = zMin + rnd() * (zMax - zMin);
+      x = shoreXAt(z) + sMin + rnd() * (sMax - sMin);
+    }
+    if (inStream(x, z)) continue;
     out.push({ x, z, y: beachHeightAt(x, z), rotY: rnd() * Math.PI * 2, scale: scaleMin + rnd() * (scaleMax - scaleMin), tilt: (rnd() - 0.5) * 0.12 });
   }
   return out;
@@ -36,6 +51,11 @@ const KINDS = [
   { file: 'fern_02', height: 1.15, sway: 0.09, place: { n: 70, zMin: -72, zMax: 16, sMin: 9, sMax: 28, scaleMin: 0.75, scaleMax: 1.5 } },
   { file: 'calathea_orbifolia_01', height: 0.95, sway: 0.06, place: { n: 30, zMin: -68, zMax: 12, sMin: 15, sMax: 27, scaleMin: 0.75, scaleMax: 1.3 } },
   { file: 'anthurium_botany_01', height: 0.85, sway: 0.06, place: { n: 22, zMin: -66, zMax: 12, sMin: 16, sMax: 27, scaleMin: 0.8, scaleMax: 1.25 } },
+  // Green trees and undergrowth along the stream's banks
+  { file: 'island_tree_02', height: 7.0, sway: 0.025, place: { bank: true, n: 7, sMin: 16, sMax: 78, dMin: 2.5, dMax: 8, scaleMin: 0.85, scaleMax: 1.2 } },
+  { file: 'pachira_aquatica_01', height: 2.6, sway: 0.05, place: { bank: true, n: 10, sMin: 10, sMax: 75, dMin: 1.0, dMax: 6, scaleMin: 0.8, scaleMax: 1.3 } },
+  { file: 'fern_02', height: 1.15, sway: 0.09, place: { bank: true, n: 40, sMin: 6, sMax: 78, dMin: 0.2, dMax: 4.5, scaleMin: 0.75, scaleMax: 1.4 } },
+  { file: 'calathea_orbifolia_01', height: 0.95, sway: 0.06, place: { bank: true, n: 16, sMin: 8, sMax: 75, dMin: 0.3, dMax: 4, scaleMin: 0.8, scaleMax: 1.3 } },
   { file: 'lambis_shell', size: 0.22, byWidth: true, sway: 0, place: { n: 16, zMin: -50, zMax: 8, sMin: 1.5, sMax: 7, scaleMin: 0.7, scaleMax: 1.3 } },
 ];
 
@@ -112,6 +132,10 @@ export function createBeachPlants({ density = 1 } = {}) {
           });
           inst.instanceMatrix.needsUpdate = true;
           inst.computeBoundingSphere();
+          // trees and big plants cast sun shadows; everything receives the palms' shade
+          inst.castShadow = (kind.height || 0) >= 1.0;
+          inst.receiveShadow = true;
+          if (mat.alphaTest > 0) inst.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide, map: mat.map, alphaTest: mat.alphaTest });
           group.add(inst);
         });
       })
