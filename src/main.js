@@ -191,8 +191,8 @@ function boot() {
   // Real photographed skies (Poly Haven, CC0). Phones and the light tier get the 1K file
   // (1.2 MB), others the 2K file (4.4 MB). Each sky downloads once, when a set first needs it.
   const SKIES = {
-    day: { file: 'day_kloppenheim06', gain: 1.0 },
-    sunset: { file: 'sunset_industrial02', gain: 0.9 },
+    day: { file: 'day_kloofendal48d', gain: 1.5 }, // Poly Haven kloofendal_48d_partly_cloudy_puresky, sun at 48 deg
+    sunset: { file: 'sunset_belfast', gain: 0.42 }, // Poly Haven belfast_sunset_puresky, sun on the horizon
   };
   const skyCache = {};
   function loadSky(id) {
@@ -230,6 +230,14 @@ function boot() {
           if (l > best) { best = l; bi = i; }
         }
         const col = bi % width, row = Math.floor(bi / width);
+        // The midday photo's sun is 60,000x brighter than its sky. Cap it so the model
+        // lighting (PMREM, half-float) and the water reflections don't overflow; the
+        // engine's own sun light and sun disc carry the direct sunlight.
+        const CAP = 400;
+        for (let i = 0; i < width * height; i++) {
+          const o = i * 4, m = Math.max(data[o], data[o + 1], data[o + 2]);
+          if (m > CAP) { const k = CAP / m; data[o] *= k; data[o + 1] *= k; data[o + 2] *= k; }
+        }
         tex.userData.sunAz = ((col + 0.5) / width - 0.5) * 2 * Math.PI;
         tex.userData.sunEl = (0.5 - (row + 0.5) / height) * Math.PI;
         tex.userData.gain = sky.gain;
@@ -249,12 +257,12 @@ function boot() {
       const sunDirection = new THREE.Vector3(Math.cos(el) * Math.cos(wantAz), Math.sin(el), Math.cos(el) * Math.sin(wantAz));
       engine.setSkyHdr(tex, { yaw: tex.userData.sunAz - wantAz, gain: tex.userData.gain, sunDirection });
     } else {
-      // Daytime sets: turn the photo's low sun behind the camera so the sky in view is the
-      // clear blue side, and light the water with a high midday sun
-      const wantAz = ((set.photoSunAz ?? 86) * Math.PI) / 180;
-      engine.setSkyHdr(tex, { yaw: tex.userData.sunAz - wantAz, gain: tex.userData.gain });
-      engine.setParam('sunElev', set.sun.elev);
-      engine.setParam('sunAzim', set.sun.azim);
+      // Daytime sets: a real midday photo (sun 48 deg up). Turn it so its sun sits where the
+      // set wants the light, and light the water and models from the photo's own sun.
+      const wantAz = (set.sun.azim * Math.PI) / 180;
+      const el = tex.userData.sunEl;
+      const sunDirection = new THREE.Vector3(Math.cos(el) * Math.cos(wantAz), Math.sin(el), Math.cos(el) * Math.sin(wantAz));
+      engine.setSkyHdr(tex, { yaw: tex.userData.sunAz - wantAz, gain: tex.userData.gain, sunDirection });
     }
     Object.entries(set.params || {}).forEach(([k, v]) => engine.setParam(k, v));
     engine.params.scatter.set(set.scatter || '#052a38');

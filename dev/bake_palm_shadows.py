@@ -6,8 +6,8 @@ Dev tool, not part of the site. Run on a GPU machine:
 Builds the beach from the same height formula the site uses (beachHeightAt in
 src/ocean/abyssalEngine.js), places palm.glb with the exact world matrices the site
 uses (exported by dev/bake-export.js), and bakes into one RGB map over BAKE_REGION:
-  R = sun shadow for the daytime sets with a high sun (reef from above: 64 deg, az 215)
-  G = sun shadow for the shoreline and palm-shade sets (38 deg, az 240)
+  R = sun shadow with the sun at 48 deg, az 215 (lagoon, reef from above)
+  G = sun shadow with the sun at 48 deg, az 240 (shoreline, palm shade)
   B = ambient occlusion (sky light blocked by the palms and dunes)
 1 = fully lit, 0 = fully shaded.
 """
@@ -19,7 +19,7 @@ argv = sys.argv[sys.argv.index('--') + 1:]
 PALM, XFORMS, OUT = argv[0], argv[1], argv[2]
 RES_U, RES_V = 1024, 1632
 REGION = dict(x0=10.0, z0=-78.0, w=64.0, d=102.0)  # must match src/world/bakeRegion.js
-SUNS = [(64.0, 215.0), (38.0, 240.0)]
+SUNS = [(48.0, 215.0), (48.0, 240.0)]  # the midday photo's sun is 48 deg up
 
 
 def shore_x(z):

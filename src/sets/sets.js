@@ -5,9 +5,8 @@
  * is hidden instead of the camera flying across one big world.
  *
  * sky:        which photographed sky ('day' or 'sunset')
- * photoSunAz: where the photo's own (low) sun is turned to, in degrees. Daytime sets
- *             turn it behind the camera so the sky in view is the clear blue side.
- * sun:        the light the water and models get { elev, azim } in degrees
+ * sun:        daytime sets: azim = where the midday photo's sun is turned to, in degrees
+ *             (its elevation is the photo's own, 48 deg; the palm-shadow bake matches it)
  * golden:     0 = neutral camera grade, 1 = golden-hour grade
  * params:     water and light settings for this set
  * sections:   which model groups this set shows
@@ -34,8 +33,7 @@ export const SETS = [
     label: 'Lagoon',
     shot: 'lagoon',
     sky: 'day',
-    photoSunAz: 86,
-    sun: { elev: 62, azim: 230 },
+    sun: { azim: 215 },
     golden: 0,
     params: { ...DAY_WATER, clarity: 2.1, amplitude: 0.55, choppiness: 1.1, surfHeight: 0.35, foamAmount: 0.4 },
     sections: ['palms'],
@@ -47,8 +45,7 @@ export const SETS = [
     label: 'Lilies',
     shot: 'lilies',
     sky: 'day',
-    photoSunAz: 86,
-    sun: { elev: 58, azim: 250 },
+    sun: { azim: 250 },
     golden: 0,
     params: { ...DAY_WATER, clarity: 1.5, absorbR: 0.5, absorbG: 0.07, absorbB: 0.03, sssStrength: 1.2, amplitude: 0.45, choppiness: 0.9, foamAmount: 0.15, glitter: 0.9, exposure: 1.05 },
     scatter: '#0a4a7a',
@@ -60,8 +57,7 @@ export const SETS = [
     label: 'Reef from above',
     shot: 'aerial',
     sky: 'day',
-    photoSunAz: 86,
-    sun: { elev: 64, azim: 215 },
+    sun: { azim: 215 },
     golden: 0,
     params: { ...DAY_WATER, clarity: 1.8, amplitude: 0.8, surfHeight: 0.8, foamAmount: 0.8, exposure: 0.86 },
     sections: ['palms'],
@@ -73,8 +69,7 @@ export const SETS = [
     label: 'Shoreline',
     shot: 'shore',
     sky: 'day',
-    photoSunAz: 86,
-    sun: { elev: 38, azim: 240 },
+    sun: { azim: 240 },
     golden: 0,
     params: { ...DAY_WATER, amplitude: 0.9, surfHeight: 1.0, foamAmount: 1.2 },
     sections: ['palms'],
@@ -86,8 +81,7 @@ export const SETS = [
     label: 'Palm shade',
     shot: 'palmshade',
     sky: 'day',
-    photoSunAz: 86,
-    sun: { elev: 38, azim: 240 },
+    sun: { azim: 240 },
     golden: 0,
     params: { ...DAY_WATER, exposure: 0.95 },
     sections: ['palms'],
@@ -99,8 +93,7 @@ export const SETS = [
     label: 'Sun on the sea',
     shot: 'horizon',
     sky: 'day',
-    photoSunAz: 86,
-    sun: { elev: 24, azim: 268 },
+    sun: { azim: 268 },
     golden: 0,
     params: { ...DAY_WATER, clarity: 1.0, amplitude: 1.2, glitter: 2.4, foamAmount: 0.6, sunPower: 3.4 },
     sections: ['yacht', 'birds'],
@@ -111,8 +104,7 @@ export const SETS = [
     label: 'Turquoise wave',
     shot: 'wave',
     sky: 'day',
-    photoSunAz: 86,
-    sun: { elev: 34, azim: 255 },
+    sun: { azim: 255 },
     golden: 0,
     params: { ...DAY_WATER, clarity: 1.1, absorbR: 0.48, absorbG: 0.07, absorbB: 0.06, sssStrength: 4.2, amplitude: 1.4, surfHeight: 1.7, foamAmount: 1.1 },
     scatter: '#06507a',
@@ -124,8 +116,7 @@ export const SETS = [
     label: 'Under the water',
     shot: 'underwater',
     sky: 'day',
-    photoSunAz: 86,
-    sun: { elev: 55, azim: 250 },
+    sun: { azim: 250 },
     golden: 0,
     params: { ...DAY_WATER, clarity: 2.8, amplitude: 0.7 },
     sections: ['reef'],
