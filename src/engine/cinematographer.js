@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { shoreXAt, beachHeightAt } from '../ocean/abyssalEngine.js';
 
 /**
  * Autonomous Nature-Documentary Cinematographer + Interactive Camera Controls (v3)
@@ -14,7 +15,8 @@ import * as THREE from 'three';
 
 const SHOT_CYCLE = ['horizon', 'beach', 'wave', 'flowers', 'sailboat', 'horizon'];
 
-export function createCinematographer(camera, { getSailboatPos, getWaterHeight }) {
+export function createCinematographer(camera, { getSailboatPos, getWaterHeight, getWave, getPalmCrown }) {
+  const crownTmp = new THREE.Vector3();
   const pos = new THREE.Vector3();
   const target = new THREE.Vector3();
   const desiredPos = new THREE.Vector3();
@@ -63,6 +65,7 @@ export function createCinematographer(camera, { getSailboatPos, getWaterHeight }
     heightOffset = 0;
   }
 
+  let lastTime = 0;
   function setMode(nextMode, instant = false) {
     mode = nextMode;
     dragYaw = 0;
@@ -73,7 +76,7 @@ export function createCinematographer(camera, { getSailboatPos, getWaterHeight }
     }
     shotElapsed = 0;
     if (instant) {
-      computeShot(getActiveShot(), performance.now() * 0.001, desiredPos, desiredTarget);
+      computeShot(getActiveShot(), lastTime, desiredPos, desiredTarget);
       pos.copy(desiredPos);
       target.copy(desiredTarget);
       currentFov = desiredFov;
@@ -156,19 +159,20 @@ export function createCinematographer(camera, { getSailboatPos, getWaterHeight }
     }
 
     if (shot === 'flowers') {
-      // 04 — The Flowers: intimate golden-hour macro orbit over stemless floating Plumeria blooms
-      const ang = Math.sin(time * 0.16) * 0.45;
-      const r = portrait ? 3.2 : 2.55;
-      const cx = -0.15;
-      const cz = -10.9;
+      // Lily close-up: low over the water, drifting past the nearest lilies so the petals,
+      // the drops on them and their reflection in the water fill the frame
+      const ang = 0.35 + Math.sin(time * 0.07) * 0.5;
+      const r = portrait ? 1.9 : 1.55;
+      const cx = -0.62;
+      const cz = -10.75;
       const waterH = getWaterHeight ? getWaterHeight() : 0;
       outPos.set(
         cx + Math.sin(ang) * r,
-        Math.max(waterH + 0.92, 1.05) + Math.sin(time * 0.22) * 0.12,
+        Math.max(waterH + 0.55, 0.6) + Math.sin(time * 0.21) * 0.05,
         cz + Math.cos(ang) * r
       );
-      outTarget.set(cx - 0.1, waterH + 0.14, cz - 0.35);
-      desiredFov = 38 + fovPad;
+      outTarget.set(cx, waterH + 0.12, cz - 0.15);
+      desiredFov = 36 + fovPad;
       return;
     }
 
@@ -187,12 +191,146 @@ export function createCinematographer(camera, { getSailboatPos, getWaterHeight }
       return;
     }
 
+    if (shot === 'lagoon') {
+      // Clear lagoon (your photo): standing in knee-deep water, white sand and caustics below,
+      // the beach curving away on the right
+      const z0 = -6.0 + Math.sin(time * 0.05) * 4.0;
+      const sx = shoreXAt(z0);
+      outPos.set(sx - 7.5, 1.25 + Math.sin(time * 0.3) * 0.05, z0 + 6.0);
+      outTarget.set(shoreXAt(z0 - 45.0) - 6.0, -0.6, z0 - 45.0);
+      desiredFov = 50 + fovPad;
+      return;
+    }
+
+    if (shot === 'shore') {
+      // Wet shoreline: low drone over the swash, foam sliding up the sand and pulling back
+      const z0 = -18.0 + Math.sin(time * 0.06) * 10.0;
+      const sx = shoreXAt(z0);
+      outPos.set(sx - 1.0, 6.5, z0 + 5.5);
+      outTarget.set(sx - 3.5, beachHeightAt(sx - 3.5, z0 - 4.0), z0 - 4.0);
+      desiredFov = 50 + fovPad;
+      return;
+    }
+
+    if (shot === 'lilies') {
+      // White lilies (your photo): looking straight down on them riding the swell
+      const cx = -62.15 + Math.sin(time * 0.05) * 0.25;
+      const cz = -10.9 + Math.cos(time * 0.04) * 0.2;
+      const waterH = getWaterHeight ? getWaterHeight() : 0;
+      outPos.set(cx + 0.05, waterH + (portrait ? 3.4 : 2.9), cz + 0.35);
+      outTarget.set(cx, waterH, cz);
+      desiredFov = 46 + fovPad;
+      return;
+    }
+
+    if (shot === 'palmshade') {
+      // Palm shadows on the sand (your photo): standing in the palm grove, looking down the
+      // beach with the fronds' shadows lying across the sand
+      const z0 = -20.0 + Math.sin(time * 0.045) * 3.0;
+      const sx = shoreXAt(z0);
+      const gx = sx + 21.0;
+      outPos.set(gx, beachHeightAt(gx, z0) + 1.7, z0 + 8.0);
+      outTarget.set(sx + 12.0, beachHeightAt(sx + 12.0, z0 - 8.0), z0 - 8.0);
+      desiredFov = 52 + fovPad;
+      return;
+    }
+
+    if (shot === 'aerial') {
+      // Palms over the reef (your photo): high top-down over the treeline and the turquoise shallows
+      const z0 = -22.0 + Math.sin(time * 0.04) * 8.0;
+      const sx = shoreXAt(z0);
+      // Above the palm crowns (about 12 m up), looking out over them to the shallows
+      outPos.set(sx + 22.0, 32.0, z0 + 3.0);
+      outTarget.set(sx - 4.0, 0.0, z0 - 2.0);
+      desiredFov = 48 + fovPad;
+      return;
+    }
+
+    if (shot === 'dusk') {
+      // Dusk sparkle: the sunset sky, low over the water with the sun path running to you
+      const drift = Math.sin(time * 0.06) * 2.0;
+      outPos.set(-6.0 + drift, 2.4, 10.0);
+      outTarget.set(-8.0 + drift * 0.4, 1.4, -98.0);
+      desiredFov = 42 + fovPad;
+      return;
+    }
+
+    if (shot === 'waterline') {
+      // Right at the water's edge, a hand's height above the sand: a small wave runs up the
+      // white sand toward the lens, foams, and slides back, with drops flying off it
+      const z0 = -30.0 + Math.sin(time * 0.05) * 3.0;
+      const sx = shoreXAt(z0);
+      const waterH = getWaterHeight ? getWaterHeight() : 0;
+      outPos.set(sx - 2.5, Math.max(beachHeightAt(sx - 2.5, z0) + 0.35, waterH + 0.22), z0 + 2.0);
+      outTarget.set(sx - 14.0, 0.25, z0 - 5.0);
+      desiredFov = 46 + fovPad;
+      return;
+    }
+
+    if (shot === 'palmtop') {
+      // From the top of a palm, looking down past its fronds at its own shadow moving on the sand
+      if (getPalmCrown) {
+        getPalmCrown(9, crownTmp);
+        const a = time * 0.04;
+        outPos.set(crownTmp.x + 1.4 + Math.sin(a) * 0.4, crownTmp.y + 1.6, crownTmp.z + 1.2 + Math.cos(a) * 0.4);
+        outTarget.set(crownTmp.x - 2.0, beachHeightAt(crownTmp.x - 2.0, crownTmp.z - 4.5), crownTmp.z - 4.5);
+        desiredFov = 58 + fovPad;
+        return;
+      }
+    }
+
+    if (shot === 'stream') {
+      // At the stream's mouth on the beach, low, looking up the clear stream into the trees
+      // standing in the shallow stream itself, so no plant is in front of the lens
+      const x = shoreXAt(22.0) + 3.0 + Math.sin(time * 0.06) * 1.2;
+      const zc = 22.0 + 3.2 * Math.sin(x * 0.075) + 1.5 * Math.sin(x * 0.19 + 1.3);
+      outPos.set(x, beachHeightAt(x, zc) + 1.9, zc);
+      const xt = x + 30.0;
+      const zt = 22.0 + 3.2 * Math.sin(xt * 0.075) + 1.5 * Math.sin(xt * 0.19 + 1.3);
+      outTarget.set(xt, beachHeightAt(xt, zt) + 0.6, zt);
+      desiredFov = 52 + fovPad;
+      return;
+    }
+
+    if (shot === 'waveface') {
+      // In the water on the beach side of the breaking wave, low, watching the lip throw
+      // and fold over with the sun coming through it; the camera slides along with the curl
+      const w = getWave && getWave();
+      if (w) {
+        // ahead of the curl, looking back into the mouth of the tube as it peels toward us
+        const z = w.peelZ - 2.5;
+        const wx = w.waveX(z);
+        outPos.set(wx + 16.0, 1.7 + Math.sin(time * 0.5) * 0.08, z - 9.0);
+        outTarget.set(wx + 0.4, 1.4, z + 1.5);
+        desiredFov = 50 + fovPad;
+        return;
+      }
+    }
+
+    if (shot === 'barrel') {
+      // Inside the tube: riding just behind the curl, looking down the barrel toward the
+      // opening, the lip folding over the camera
+      const w = getWave && getWave();
+      if (w) {
+        // at the mouth of the tube, just in front of where the lip lands, looking back up
+        // the barrel: the lip arches over the top of the frame, the sun comes through it
+        const z = w.peelZ - 5.0;
+        const wx = w.waveX(z);
+        outPos.set(wx + 2.6, 0.85 + Math.sin(time * 0.7) * 0.05, z);
+        const zt = w.peelZ + 7.0;
+        outTarget.set(w.waveX(zt) + 0.2, 1.25, zt);
+        desiredFov = 62 + fovPad;
+        return;
+      }
+    }
+
     if (shot === 'underwater') {
       // 06 — Underwater: meditative clear-water drift above golden caustics sandy floor (zero fish)
       const driftX = Math.sin(time * 0.15) * 2.4;
       const driftZ = -2.5 + Math.cos(time * 0.12) * 2.0;
+      // Close over the floor, looking down the lagoon at the nearest rocks and coral
       outPos.set(driftX, -2.05 + Math.sin(time * 0.28) * 0.15, driftZ);
-      outTarget.set(driftX - 1.0, 0.35, driftZ - 12.0);
+      outTarget.set(driftX - 1.5, -2.3, driftZ - 12.0);
       desiredFov = 54 + fovPad;
     }
   }
@@ -200,6 +338,7 @@ export function createCinematographer(camera, { getSailboatPos, getWaterHeight }
   const offsetVec = new THREE.Vector3();
 
   function update(time, dt) {
+    lastTime = time;
     if (riseActive) {
       riseProgress = Math.min(1, riseProgress + dt / 7.5);
       if (riseProgress >= 1) {

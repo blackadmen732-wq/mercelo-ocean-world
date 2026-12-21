@@ -72,7 +72,8 @@ export function loadCachedGLTF(url, { deferMs = 0, section = null } = {}) {
           );
         };
         const go = () => (deferMs > 0 ? setTimeout(startLoad, deferMs) : startLoad());
-        if (section) gateFor(section).promise.then(go);
+        // A model shared by several sections loads when the first of them is released
+        if (section) Promise.race((Array.isArray(section) ? section : [section]).map((sec) => gateFor(sec).promise)).then(go);
         else go();
       })
     );

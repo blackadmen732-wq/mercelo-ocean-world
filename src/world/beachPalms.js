@@ -7,18 +7,59 @@ import { shoreXAt, beachHeightAt } from '../ocean/abyssalEngine.js';
  * Uses Sketchfab CC-BY `palm.glb` (486 KB Draco + WebP) with realistic sunlit golden-green
  * backlit frond translucency & PMREM environment reflections (never dark flat silhouettes!).
  */
+// Fronds bend and flutter in the trade wind: the sway grows with distance from the crown,
+// with a slow gust, a faster flutter that runs out along each frond, and a little lift.
+function addFrondWind(mat, windU, crown, height, phase) {
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWindT = windU.uWindT;
+    shader.uniforms.uCrown = { value: crown };
+    shader.uniforms.uPalmH = { value: height };
+    shader.uniforms.uPhase = { value: phase };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uWindT, uPalmH, uPhase;\nuniform vec3 uCrown;')
+      .replace(
+        '#include <project_vertex>',
+        `vec4 wPos = modelMatrix * vec4(transformed, 1.0);
+        {
+          vec2 rel = wPos.xz - uCrown.xz;
+          float r = length(rel);
+          float w = smoothstep(0.35, 3.2, r) * smoothstep(uCrown.y - uPalmH * 0.35, uCrown.y - uPalmH * 0.05, wPos.y);
+          vec2 windDir = normalize(vec2(0.8, 0.6));
+          float gust = 0.55 + 0.45 * sin(uWindT * 0.45 + uPhase);
+          float flutter = sin(uWindT * 3.1 - r * 1.7 + uPhase * 2.3) * 0.5 + sin(uWindT * 5.3 - r * 2.9 + uPhase) * 0.22;
+          float amt = w * r * 0.055;
+          wPos.xz += windDir * amt * (gust * 1.4 + flutter * 0.35);
+          wPos.y  += amt * (flutter * 0.9 - gust * 0.5);
+        }
+        vec4 mvPosition = viewMatrix * wPos;
+        gl_Position = projectionMatrix * mvPosition;`
+      );
+  };
+  mat.customProgramCacheKey = () => 'palmwind';
+}
+
 export function createBeachPalms() {
   const group = new THREE.Group();
+  const windU = { uWindT: { value: 0 } };
 
-  const SPECS = [
-    { z:   4.0, offset: 14.5, height: 11.5, yaw: 1.8, lean: 0.14 },
-    { z:  -5.5, offset: 18.0, height: 13.2, yaw: 2.5, lean: 0.18 },
-    { z: -14.0, offset: 13.5, height: 10.6, yaw: 1.4, lean: 0.20 },
-    { z: -22.5, offset: 16.5, height: 12.8, yaw: 2.9, lean: 0.15 },
-    { z: -31.0, offset: 14.0, height: 11.2, yaw: 2.1, lean: 0.22 },
-    { z: -41.0, offset: 19.5, height: 13.8, yaw: 1.6, lean: 0.16 },
-    { z: -52.0, offset: 16.0, height: 11.8, yaw: 2.7, lean: 0.19 },
-  ];
+  // Palm groves: trees of different heights, leans and turns in loose clumps, so the
+  // beach never repeats the same tree. Seeded, so every visit (and the shadow bake) matches.
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const SPECS = [];
+  const CLUMPS = [10, 3, -6, -14, -22, -30, -39, -47, -56, -65];
+  CLUMPS.forEach((cz, ci) => {
+    const n = 2 + Math.floor(rnd() * 2.2);
+    for (let k = 0; k < n; k++) {
+      SPECS.push({
+        z: cz + (rnd() - 0.5) * 6.5,
+        offset: 12.5 + rnd() * 11.0 + (ci % 2) * 1.5,
+        height: 8.5 + rnd() * 6.5,
+        yaw: rnd() * Math.PI * 2,
+        lean: 0.05 + rnd() * 0.27,
+      });
+    }
+  });
 
   const palms = SPECS.map((s, idx) => {
     const x = shoreXAt(s.z) + s.offset;
@@ -74,16 +115,40 @@ export function createBeachPalms() {
           });
         });
         p.root.add(root);
+        // Wind in the fronds: each palm gets its own copies of the materials so its crown
+        // position can drive the vertex sway (programs are shared, so this costs no compiles)
+        p.root.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(root);
+        p.crown = new THREE.Vector3((box.min.x + box.max.x) / 2, box.max.y - p.height * 0.08, (box.min.z + box.max.z) / 2);
+        root.traverse((obj) => {
+          if (!obj.isMesh || !obj.material) return;
+          obj.material = obj.material.clone();
+          addFrondWind(obj.material, windU, p.crown, p.height, p.phase);
+          // Casts a live sun shadow; the shadow pass uses the same frond wind, so the shade moves
+          obj.castShadow = true;
+          const dm = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide, map: obj.material.map || null, alphaTest: obj.material.alphaTest || (obj.material.transparent ? 0.4 : 0) });
+          addFrondWind(dm, windU, p.crown, p.height, p.phase);
+          dm.customProgramCacheKey = () => 'palmwinddepth';
+          obj.customDepthMaterial = dm;
+        });
       });
     })
     .catch((err) => console.warn('palm.glb load warning:', err));
 
   function update(time) {
+    windU.uWindT.value = time;
     palms.forEach((p) => {
       p.root.rotation.z = p.lean + Math.sin(time * 0.85 + p.phase) * 0.024;
       p.root.rotation.x = Math.cos(time * 0.65 + p.phase) * 0.016;
     });
   }
 
-  return { group, update };
+  // Crown of one palm (for the shot looking down from the top of a palm)
+  function getCrown(i, out) {
+    const p = palms[i % palms.length];
+    if (p.crown) return out.copy(p.crown);
+    return out.set(p.root.position.x, p.root.position.y + p.height * 0.92, p.root.position.z);
+  }
+
+  return { group, update, getCrown, count: palms.length };
 }

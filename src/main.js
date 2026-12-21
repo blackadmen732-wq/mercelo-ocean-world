@@ -1,27 +1,25 @@
 import * as THREE from 'three';
+import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { QUALITY_PRESETS, detectDefaultQuality } from './engine/quality.js';
 import { createAbyssalOceanEngine, DEFAULT_WORLD_PARAMS } from './ocean/abyssalEngine.js';
 import { createFloatingFlowers } from './world/flowers.js';
 import { createSailboat } from './world/sailboat.js';
 import { createDistantSeabirds } from './world/wildlife.js';
 import { createBeachPalms } from './world/beachPalms.js';
+import { createFloatingLilies } from './world/lilies.js';
+import { createReef } from './world/reef.js';
+import { createBreakingWave } from './world/breakingWave.js';
+import { createStream } from './world/stream.js';
+import { createBeachPlants } from './world/plants.js';
+import { SETS, SET_BY_ID } from './sets/sets.js';
 import { createCinematographer } from './engine/cinematographer.js';
 import { getAssetLoadStatus, releaseSection, releasedSections } from './engine/assetPipeline.js';
 import { probeDevice, pickTier, createFrameGovernor, saveMeasuredTier } from './engine/deviceProfile.js';
 import { attachGlass } from './ui/glass.js';
 
-/* Which model sections each camera view needs. The current view loads first,
- * everything else streams in once the first frames are on screen. */
-const VIEW_SECTIONS = {
-  rise: ['flowers', 'palms', 'yacht', 'birds'],
-  horizon: ['palms', 'yacht', 'birds'],
-  beach: ['palms'],
-  wave: ['yacht', 'palms', 'birds'],
-  flowers: ['flowers'],
-  sailboat: ['yacht', 'birds'],
-  underwater: ['flowers'],
-};
-const ALL_SECTIONS = ['flowers', 'palms', 'yacht', 'birds'];
+/* Model groups the sets can show. A set shows only its own groups; the set playing
+ * now loads first and the next one loads while this one plays. */
+const ALL_SECTIONS = ['flowers', 'lilies', 'palms', 'plants', 'yacht', 'birds', 'reef', 'surfwave', 'stream'];
 
 function showPosterOnly(reason) {
   document.documentElement.classList.add('world-static');
@@ -100,8 +98,6 @@ function boot() {
   const profile = probeDevice();
   const forced = qs.get('quality');
   const pick = pickTier(profile, { forced: forced && (QUALITY_PRESETS[forced] || forced === 'static') ? forced : null });
-  const plansEl = document.getElementById('plans');
-  if ((qs.get('plans') === '1' || document.body.dataset.plans === 'on') && plansEl) plansEl.hidden = false;
   if (pick.tier === 'static') {
     showPosterOnly(pick.reasons.join('; '));
     return;
@@ -143,12 +139,21 @@ function boot() {
   const sandNormalTex = texLoader.load(`./assets/coast_sand_nor_${sandRes}.webp`);
   sandNormalTex.wrapS = sandNormalTex.wrapT = THREE.RepeatWrapping;
 
+  const rippleDiffuseTex = texLoader.load(`./assets/sand_far_diff_${sandRes}.webp`);
+  rippleDiffuseTex.wrapS = rippleDiffuseTex.wrapT = THREE.RepeatWrapping;
+  rippleDiffuseTex.colorSpace = THREE.SRGBColorSpace;
+  const rippleNormalTex = texLoader.load(`./assets/sand_far_nor_${sandRes}.webp`);
+  rippleNormalTex.wrapS = rippleNormalTex.wrapT = THREE.RepeatWrapping;
+  [sandDiffuseTex, sandNormalTex, rippleDiffuseTex, rippleNormalTex].forEach((t) => { t.anisotropy = 8; });
+
   const engine = createAbyssalOceanEngine({
     renderer,
     camera,
     qualityPreset,
     sandDiffuseTex,
     sandNormalTex,
+    rippleDiffuseTex,
+    rippleNormalTex,
   });
   engine.allocTargets(window.innerWidth, window.innerHeight);
 
@@ -162,6 +167,11 @@ function boot() {
   ];
   const seabirds = createDistantSeabirds();
   const beachPalms = createBeachPalms();
+  const lilies = createFloatingLilies(engine);
+  const reef = createReef();
+  const surfWave = createBreakingWave(engine);
+  const stream = createStream();
+  const plants = createBeachPlants({ density: qualityKey === 'lightweight' ? 0.45 : qualityKey === 'balanced' ? 0.8 : 1 });
 
   engine.sceneA.add(flowers.group);
   engine.sceneA.add(sailboat.root);
@@ -170,26 +180,202 @@ function boot() {
   engine.sceneA.add(farBoatGroup);
   engine.sceneA.add(seabirds.group);
   engine.sceneA.add(beachPalms.group);
+  engine.sceneA.add(lilies.group);
+  engine.sceneA.add(reef.group);
+  engine.sceneA.add(surfWave.group);
+  engine.sceneA.add(stream.group);
+  engine.sceneA.add(plants.group);
 
   let latestWaterH = 0;
   const director = createCinematographer(camera, {
     getSailboatPos: (out) => sailboat.getPosition(out),
+    getWave: () => (surfWave.group.visible ? surfWave.state : null),
+    getPalmCrown: (i, out) => beachPalms.getCrown(i, out),
     getWaterHeight: () => latestWaterH,
   });
 
-  const VALID_SHOTS = ['horizon', 'beach', 'wave', 'flowers', 'sailboat', 'underwater'];
-  const initialShot = qs.get('shot');
-  let currentUiShot = 'auto';
-  if (initialShot && VALID_SHOTS.includes(initialShot)) {
-    currentUiShot = initialShot;
-    director.setMode(initialShot, true);
+  // ── Sets: each one is its own look, matched to a reference photo ──
+  const SET_SECONDS = 12.0;
+  const qsSet = qs.get('set');
+  const pinnedSet = qsSet && SET_BY_ID[qsSet] ? qsSet : null;
+  let currentUiShot = pinnedSet || 'auto';
+  let setIndex = pinnedSet ? SETS.findIndex((x) => x.id === pinnedSet) : 0;
+  let currentSet = SETS[setIndex];
+  let setClock = 0;
+  let firstSetReady = false; // the still image stays up until the first set's sky is in
+  // Hidden cut: 0 → 1 (cover), swap the set at full cover, 1 → 0 (reveal)
+  const cut = { phase: 'idle', t: 0, next: null, upS: 0.38, downS: 0.7 };
+  const CUT_COLORS = { light: [1.0, 0.985, 0.955], water: [0.02, 0.2, 0.26] };
+
+  // Real photographed skies (Poly Haven, CC0). Phones and the light tier get the 1K file
+  // (1.2 MB), others the 2K file (4.4 MB). Each sky downloads once, when a set first needs it.
+  const SKIES = {
+    day: { file: 'day_kloofendal48d', gain: 1.5 }, // Poly Haven kloofendal_48d_partly_cloudy_puresky, sun at 48 deg
+    // Golden hour: low sun, warm light, a bright glitter path on the water
+    goldrays: { file: 'golden_kloppenheim', gain: 0.46 }, // Poly Haven kloppenheim_06_puresky, sun 4.7 deg up behind cumulus, light rays
+    goldclear: { file: 'golden_industrial', gain: 0.44 }, // Poly Haven industrial_sunset_02_puresky, clear sun 2.3 deg up
+  };
+  const skyCache = {};
+  function loadSky(id) {
+    if (skyCache[id]) return skyCache[id];
+    const sky = SKIES[id];
+    const res = qualityKey === 'lightweight' ? '1k' : '2k';
+    skyCache[id] = new Promise((resolve, reject) => {
+      new RGBELoader().setDataType(THREE.FloatType).load(`./assets/sky/${sky.file}_${res}.hdr`, (tex) => {
+        tex.mapping = THREE.EquirectangularReflectionMapping;
+        tex.colorSpace = THREE.LinearSRGBColorSpace;
+        // The files hold only the sky's upper half (the ocean hides the rest, and it halves the
+        // download). Rebuild the full panorama: the lower half is the horizon colour, darkened.
+        if (tex.image.width === tex.image.height * 4) {
+          const w = tex.image.width, h = tex.image.height, src = tex.image.data;
+          const full = new src.constructor(w * h * 2 * 4);
+          full.set(src);
+          const avg = [0, 0, 0];
+          for (let y = h - 4; y < h; y++) for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++) avg[c] += src[(y * w + x) * 4 + c];
+          for (let c = 0; c < 3; c++) avg[c] /= 4 * w;
+          for (let y = h; y < 2 * h; y++) {
+            const k = 0.55 * (1 - ((y - h) / h) * 0.6);
+            for (let x = 0; x < w; x++) {
+              const o = (y * w + x) * 4;
+              full[o] = avg[0] * k; full[o + 1] = avg[1] * k; full[o + 2] = avg[2] * k; full[o + 3] = 1;
+            }
+          }
+          tex.userData.horizon = avg.slice();
+          tex.image = { data: full, width: w, height: h * 2 };
+          tex.needsUpdate = true;
+        }
+        // Find the photo's sun (brightest texel)
+        const { data, width, height } = tex.image;
+        let best = -1, bi = 0;
+        for (let i = 0; i < width * height; i++) {
+          const l = data[i * 4] * 0.2126 + data[i * 4 + 1] * 0.7152 + data[i * 4 + 2] * 0.0722;
+          if (l > best) { best = l; bi = i; }
+        }
+        const col = bi % width, row = Math.floor(bi / width);
+        // The midday photo's sun is 60,000x brighter than its sky. Cap it so the model
+        // lighting (PMREM, half-float) and the water reflections don't overflow; the
+        // engine's own sun light and sun disc carry the direct sunlight.
+        const CAP = 400;
+        for (let i = 0; i < width * height; i++) {
+          const o = i * 4, m = Math.max(data[o], data[o + 1], data[o + 2]);
+          if (m > CAP) { const k = CAP / m; data[o] *= k; data[o + 1] *= k; data[o + 2] *= k; }
+        }
+        tex.userData.sunAz = ((col + 0.5) / width - 0.5) * 2 * Math.PI;
+        tex.userData.sunEl = (0.5 - (row + 0.5) / height) * Math.PI;
+        tex.userData.gain = sky.gain;
+        resolve(tex);
+      }, undefined, reject);
+    });
+    return skyCache[id];
   }
-  let skyMood = qs.get('sky') === 'deep' ? 'deep' : 'golden';
-  engine.setSunMood(skyMood);
+
+  // Put a set's sky, sun, water and grade on the engine (call only when its sky is loaded)
+  function applySetLook(set, tex) {
+    engine.resetParams();
+    if (!set.sun) {
+      // Golden sets: the light comes from where the photo's sun really is
+      const wantAz = (DEFAULT_WORLD_PARAMS.sunAzim * Math.PI) / 180;
+      const el = tex.userData.sunEl;
+      const sunDirection = new THREE.Vector3(Math.cos(el) * Math.cos(wantAz), Math.sin(el), Math.cos(el) * Math.sin(wantAz));
+      engine.setSkyHdr(tex, { yaw: tex.userData.sunAz - wantAz, gain: tex.userData.gain, sunDirection });
+    } else {
+      // Daytime sets: a real midday photo (sun 48 deg up). Turn it so its sun sits where the
+      // set wants the light, and light the water and models from the photo's own sun.
+      const wantAz = (set.sun.azim * Math.PI) / 180;
+      const el = tex.userData.sunEl;
+      const sunDirection = new THREE.Vector3(Math.cos(el) * Math.cos(wantAz), Math.sin(el), Math.cos(el) * Math.sin(wantAz));
+      engine.setSkyHdr(tex, { yaw: tex.userData.sunAz - wantAz, gain: tex.userData.gain, sunDirection });
+    }
+    Object.entries(set.params || {}).forEach(([k, v]) => engine.setParam(k, v));
+    engine.params.scatter.set(set.scatter || '#052a38');
+    engine.setGrade(set.golden || 0);
+    // Light haze in the humid air: far palms, trees and the end of the beach fade toward the
+    // photo's own horizon colour, which gives the scene its depth
+    if (tex.userData.horizon) {
+      const hz = tex.userData.horizon, g = tex.userData.gain * 0.95;
+      engine.setHaze(hz[0] * g, hz[1] * g, hz[2] * g, set.haze ?? 0.0014);
+    }
+    // Sun shadows of the palms, trees and plants, drawn from the real sun direction, so they
+    // always match the trees and the fronds' shadows move with the wind (phones: drawn once)
+    const shaded = (set.sections || []).includes('palms');
+    engine.setSunShadows({ on: shaded, live: qualityKey !== 'lightweight', center: { x: 42, z: -27 }, half: 62, mapSize: qualityKey === 'lightweight' ? 1024 : 2048 });
+    // show the set's models first, so shots that follow a model (the wave) frame it at once
+    updateSectionVisibility(set);
+    director.setMode(set.shot, true);
+    if ((set.sections || []).includes('surfwave')) surfWave.restart();
+    refreshAllSliders();
+  }
+
+  function preloadSet(set) {
+    if (!set) return;
+    loadSky(set.sky);
+    (set.sections || []).forEach(releaseSection);
+  }
+
+  function goToSet(nextSet, { instant = false } = {}) {
+    if (!nextSet) return;
+    preloadSet(nextSet);
+    if (instant) {
+      loadSky(nextSet.sky).then((tex) => {
+        firstSetReady = true;
+        currentSet = nextSet;
+        setClock = 0;
+        applySetLook(nextSet, tex);
+        preloadSet(SETS[(SETS.indexOf(nextSet) + 1) % SETS.length]);
+      });
+      return;
+    }
+    if (cut.phase !== 'idle') return;
+    cut.phase = 'cover';
+    cut.t = 0;
+    cut.next = nextSet;
+    cut.ready = false;
+    loadSky(nextSet.sky).then((tex) => { cut.tex = tex; cut.ready = true; });
+    engine.setFlash(0, CUT_COLORS[nextSet.cut] || CUT_COLORS.light);
+  }
+
+  function updateCut(dt) {
+    if (cut.phase === 'idle') return;
+    cut.t += dt;
+    if (cut.phase === 'cover') {
+      const k = Math.min(1, cut.t / cut.upS);
+      engine.setFlash(k * k, null);
+      if (k >= 1 && cut.ready) {
+        currentSet = cut.next;
+        setIndex = SETS.indexOf(currentSet);
+        setClock = 0;
+        applySetLook(currentSet, cut.tex);
+        preloadSet(SETS[(setIndex + 1) % SETS.length]);
+        syncHudButtons();
+        cut.phase = 'reveal';
+        cut.t = 0;
+      }
+    } else if (cut.phase === 'reveal') {
+      const k = Math.min(1, cut.t / cut.downS);
+      engine.setFlash(1 - k * (2 - k), null);
+      if (k >= 1) {
+        engine.setFlash(0, null);
+        cut.phase = 'idle';
+      }
+    }
+  }
 
   // HUD elements
   const statusPill = document.getElementById('status-pill');
   const hudRoot = document.getElementById('world-hud');
+  // One button per set, built from the set list (index page only)
+  const dock = document.querySelector('.hud-dock');
+  if (dock) {
+    dock.querySelectorAll('[data-shot]').forEach((b) => b.remove());
+    const sep = dock.querySelector('.dock-sep');
+    [{ id: 'auto', label: 'Auto' }, ...SETS].forEach((st) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.shot = st.id;
+      b.textContent = st.label;
+      dock.insertBefore(b, sep);
+    });
+  }
   const shotButtons = [...document.querySelectorAll('[data-shot]')];
   const qualityButtons = [...document.querySelectorAll('[data-quality]')];
   const slidersBtn = document.getElementById('btn-sliders');
@@ -203,9 +389,8 @@ function boot() {
   const hideHudBtn = document.getElementById('btn-hud');
 
   function syncHudButtons() {
-    shotButtons.forEach((b) => b.classList.toggle('active', b.dataset.shot === currentUiShot));
+    shotButtons.forEach((b) => b.classList.toggle('active', currentUiShot === 'auto' ? b.dataset.shot === 'auto' : b.dataset.shot === currentSet.id));
     qualityButtons.forEach((b) => b.classList.toggle('active', b.dataset.quality === qualityKey));
-    if (skyBtn) skyBtn.textContent = skyMood === 'deep' ? 'Sun: Deep Amber' : 'Sun: Golden Hour';
   }
   syncHudButtons();
 
@@ -303,7 +488,7 @@ function boot() {
   shotButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
       currentUiShot = btn.dataset.shot;
-      director.setMode(currentUiShot, false);
+      if (currentUiShot !== 'auto') goToSet(SET_BY_ID[currentUiShot]);
       syncHudButtons();
     });
   });
@@ -314,19 +499,12 @@ function boot() {
       if (targetQ === qualityKey) return;
       const nextQs = new URLSearchParams(window.location.search);
       nextQs.set('quality', targetQ);
-      if (currentUiShot && currentUiShot !== 'auto') nextQs.set('shot', currentUiShot);
+      if (currentUiShot && currentUiShot !== 'auto') nextQs.set('set', currentUiShot);
       window.location.search = nextQs.toString();
     });
   });
 
-  if (skyBtn) {
-    skyBtn.addEventListener('click', () => {
-      skyMood = skyMood === 'golden' ? 'deep' : 'golden';
-      engine.setSunMood(skyMood);
-      syncHudButtons();
-      refreshAllSliders();
-    });
-  }
+  if (skyBtn) skyBtn.style.display = 'none'; // each set picks its own sky
 
   const audio = createAmbientAudio();
   if (audioBtn) {
@@ -340,7 +518,8 @@ function boot() {
     riseBtn.addEventListener('click', () => {
       currentUiShot = 'auto';
       camHeightVal = 0;
-      director.replayRise();
+      director.resetOffsets();
+      goToSet(SETS[0]);
       syncHudButtons();
       refreshAllSliders();
     });
@@ -392,46 +571,35 @@ function boot() {
     tabHidden = document.hidden;
   });
 
-  // Optical glass cards (drawn inside the same final pass as the ocean)
+  // Real optical glass over the pricing page's cards (drawn inside the same final pass as the ocean)
   const glass = attachGlass(engine, { reducedMotion: profile.reducedMotion });
-  const plansBtn = document.getElementById('btn-plans');
+  const pricingEl = document.getElementById('pricing');
   const glassOff = qs.get('glass') === '0';
-  function setPlans(on) {
-    if (!plansEl) return;
-    plansEl.hidden = !on;
-    if (plansBtn) plansBtn.classList.toggle('active', on);
-    glass.setVisible(on && !glassOff);
-  }
-  if (plansBtn) plansBtn.addEventListener('click', () => setPlans(plansEl.hidden));
-  // ?plans=1, or <body data-plans="on"> for a page that should open on the plans
-  setPlans(qs.get('plans') === '1' || document.body.dataset.plans === 'on');
+  glass.setVisible(!!pricingEl && !glassOff);
 
-  // Load the first view's models now, the rest after the first frames
-  const firstShot = director.getActiveShot();
-  (VIEW_SECTIONS[firstShot] || ALL_SECTIONS).forEach(releaseSection);
-  let restReleased = false;
-  function releaseRest() {
-    if (restReleased) return;
-    restReleased = true;
-    const go = () => ALL_SECTIONS.forEach(releaseSection);
-    if ('requestIdleCallback' in window) window.requestIdleCallback(go, { timeout: 1500 });
-    else setTimeout(go, 300);
-  }
-
-  // Hide model groups the current view doesn't use (kept on for a few seconds after a cut
-  // so the camera's glide between views never shows things popping)
-  const sectionGroups = { flowers: flowers.group, palms: beachPalms.group, yacht: sailboat.root, birds: seabirds.group };
-  const extraYachtGroups = [farBoatGroup];
-  const sectionSeenAt = {};
-  function updateSectionVisibility(shot, t) {
-    const need = VIEW_SECTIONS[shot] || ALL_SECTIONS;
-    need.forEach((k) => { sectionSeenAt[k] = t; });
+  // Only the playing set's models are shown. Its models and sky load first; the next set's
+  // load while this one plays, so nothing downloads before it can be seen.
+  const sectionGroups = {
+    flowers: flowers.group,
+    lilies: lilies.group,
+    palms: beachPalms.group,
+    yacht: sailboat.root,
+    birds: seabirds.group,
+    reef: reef.group,
+    surfwave: surfWave.group,
+    stream: stream.group,
+    plants: plants.group,
+  };
+  function updateSectionVisibility(set) {
+    const need = set.sections || [];
     ALL_SECTIONS.forEach((k) => {
-      const g = sectionGroups[k];
-      if (g) g.visible = sectionSeenAt[k] !== undefined && t - sectionSeenAt[k] < 5.0;
+      if (sectionGroups[k]) sectionGroups[k].visible = need.includes(k);
     });
-    extraYachtGroups.forEach((g) => { g.visible = sectionGroups.yacht.visible; });
+    farBoatGroup.visible = sectionGroups.yacht.visible;
   }
+  ALL_SECTIONS.forEach((k) => { if (sectionGroups[k]) sectionGroups[k].visible = false; });
+  farBoatGroup.visible = false;
+  goToSet(currentSet, { instant: true });
 
   // Frame governor: dynamic resolution, then fall back to the still image if hopeless
   let stopped = false;
@@ -474,17 +642,28 @@ function boot() {
 
     const rawDt = (now - lastNow) / 1000;
     lastNow = now;
+    if (!firstSetReady) return;
     const dt = Math.min(0.05, Math.max(0.001, rawDt));
     elapsed += dt;
 
-    flowers.update(elapsed, dt);
+    // Set clock: in Auto, cut to the next set every SET_SECONDS
+    if (currentUiShot === 'auto' && cut.phase === 'idle') {
+      setClock += dt;
+      if (setClock >= SET_SECONDS) goToSet(SETS[(setIndex + 1) % SETS.length]);
+    }
+    updateCut(dt);
+    if (flowers.group.visible) flowers.update(elapsed, dt);
+    lilies.update(elapsed, dt);
+    reef.update(elapsed, dt);
+    surfWave.update(elapsed, dt);
+    stream.update(elapsed);
+    if (plants.group.visible) plants.update(elapsed);
     sailboat.update(elapsed, dt);
     farBoats.forEach((b) => b.update(elapsed, dt));
     seabirds.update(elapsed, dt);
     beachPalms.update(elapsed);
     const camInfo = director.update(elapsed, dt);
-    updateSectionVisibility(camInfo.shot, elapsed);
-    if (plansEl && !plansEl.hidden && !glassOff) glass.update();
+    if (pricingEl && !glassOff) glass.update();
 
     const frame = engine.renderFrame(dt, {
       sprayIntensity: camInfo.sprayIntensity,
@@ -493,7 +672,6 @@ function boot() {
     latestWaterH = frame.waterH;
     framesDrawn++;
     if (framesDrawn === 3) fadeOutPoster();
-    if (framesDrawn === 10) releaseRest();
     if (qs.get('governor') !== '0') governor.push(rawDt * 1000);
 
     fpsAccum += rawDt;
@@ -514,6 +692,8 @@ function boot() {
 
   window.__world = {
     getAssetStatus: getAssetLoadStatus,
+    // test hook: jump the animation clock forward (screenshots on slow software GPUs)
+    skip: (sec) => { elapsed += sec; },
     getMetrics: () => ({
       fps: displayFps,
       frameMs: Number(displayMs.toFixed(1)),
@@ -523,11 +703,16 @@ function boot() {
       shot: director.getActiveShot(),
       underwater: camera.position.y < latestWaterH,
     }),
-    setShot: (s) => {
-      currentUiShot = s;
-      director.setMode(s, true);
+    setSet: (id, instant = true) => {
+      if (!SET_BY_ID[id]) return false;
+      currentUiShot = id;
+      goToSet(SET_BY_ID[id], { instant });
       syncHudButtons();
+      return true;
     },
+    currentSet: () => currentSet.id,
+    cutPhase: () => cut.phase,
+    sets: SETS.map((x) => x.id),
     toggleSliders,
     setParam: (k, v) => {
       engine.setParam(k, v);

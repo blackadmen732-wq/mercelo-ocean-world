@@ -8,5 +8,8 @@ export default defineConfig({
   },
   build: {
     target: 'es2020',
+    rollupOptions: {
+      input: { world: 'index.html', plans: 'plans.html', websites: 'websites.html' },
+    },
   },
 });

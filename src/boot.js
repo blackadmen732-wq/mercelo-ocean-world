@@ -4,6 +4,11 @@
  * and never download the engine at all.
  */
 import { probeDevice, pickTier } from './engine/deviceProfile.js';
+import { renderPricingPage } from './pages/pricing.js';
+
+// Plan cards are usable straight away, before any 3D has loaded
+const pricingRoot = document.getElementById('pricing');
+if (pricingRoot) renderPricingPage(pricingRoot, pricingRoot.dataset.kind);
 
 const qs = new URLSearchParams(window.location.search);
 const forced = qs.get('quality');
@@ -14,8 +19,6 @@ if (pick.tier === 'static') {
   document.documentElement.classList.add('world-static');
   const hud = document.getElementById('world-hud');
   if (hud) hud.style.display = 'none';
-  const plans = document.getElementById('plans');
-  if (plans && (qs.get('plans') === '1' || document.body.dataset.plans === 'on')) plans.hidden = false;
   window.__world = { mode: 'static', reasons: pick.reasons };
 } else {
   import('./main.js');
