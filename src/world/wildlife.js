@@ -29,6 +29,19 @@ export function createDistantSeabirds() {
     slots.push(slot);
   }
 
+  let golden = 1;
+  const tints = [];
+  // White gulls by day; warm dark shapes against a low sun
+  const applyMood = () => tints.forEach(({ mat, base }) => {
+    mat.color.copy(base);
+    if (golden > 0.5) mat.color.multiply(new THREE.Color(0.55, 0.48, 0.44));
+    else mat.color.multiplyScalar(1.15);
+    if (mat.emissive) {
+      mat.emissive.setRGB(1, 1, 1);
+      mat.emissiveIntensity = golden > 0.5 ? 0.0 : 0.16;
+    }
+  });
+
   loadCachedGLTF('./assets/models/seagull.glb', { section: 'birds' })
     .then((gltf) => {
       slots.forEach((slot, idx) => {
@@ -37,12 +50,14 @@ export function createDistantSeabirds() {
           anchor: 'center',
           envMapIntensity: 0.5,
         });
-        // Warm dark silhouette tint when backlit by low amber sunset
         root.traverse((obj) => {
           if (obj.isMesh && obj.material && obj.material.color) {
-            obj.material.color.multiply(new THREE.Color(0.55, 0.48, 0.44));
+            obj.material = obj.material.clone();
+            obj.material.emissiveMap = obj.material.map || null;
+            tints.push({ mat: obj.material, base: obj.material.color.clone() });
           }
         });
+        applyMood();
         slot.root.add(root);
         if (animations.length > 0) {
           const mixer = new THREE.AnimationMixer(root);
@@ -78,5 +93,13 @@ export function createDistantSeabirds() {
     });
   }
 
-  return { group: flockRoot, update };
+  return {
+    group: flockRoot,
+    /** 0 = daylight, 1 = golden hour */
+    setMood(g) {
+      golden = g;
+      applyMood();
+    },
+    update,
+  };
 }
