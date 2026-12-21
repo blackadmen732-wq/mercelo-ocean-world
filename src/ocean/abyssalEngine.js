@@ -1913,6 +1913,7 @@ uniform float uExposure, uBloomStr, uUnder, uUWDensity, uTime, uVignette, uDropl
 uniform vec3 uUWColor;
 // Optical glass panels (subscription cards). Rects are in canvas CSS pixels, origin bottom-left.
 uniform int uGlassCount;
+uniform float uGlassTint[10];  // 0 clear .. 1 dark smoked glass (keeps text readable over a bright scene)
 uniform vec4 uGlassRect[10];
 uniform float uGlassRadius[10];
 uniform float uGlassPress[10];
@@ -2033,7 +2034,10 @@ void main(){
       if (dot(r2, r2) < 1e-6){ tirMask += 1.0 / 3.0; continue; }
       // the world sits behind the glass: carry on along the bent ray a little before it lands
       vec2 landPx = exitPx + (r2.xy / max(-r2.z, 1e-3) - V.xy / max(-V.z, 1e-3)) * uGlassGap;
-      vec2 uv = clamp(landPx / uScreen, 0.001, 0.999);
+      // mirror at the screen edges (not clamp), so a card near the edge never smears into streaks
+      vec2 uv = landPx / uScreen;
+      uv = 1.0 - abs(1.0 - mod(uv, 2.0));
+      uv = clamp(uv, 0.001, 0.999);
       vec3 s = texture(uScene, uv).rgb;
       trans[c] = s[c];
     }
@@ -2050,7 +2054,15 @@ void main(){
     vec3 spec = uGlassSun * D * F * 0.035 * step(0.0, dot(N, Ls));
     // a hair of absorption through the thickness (clear glass, not tinted)
     vec3 absorb = exp(-vec3(0.010, 0.006, 0.008) * (h / max(T, 1.0)) * 3.0);
-    col = trans * absorb * (1.0 - F) * (1.0 - tirMask) + refl * (F + tirMask) + spec;
+    // smoked glass: a warm-neutral absorbing tint through the slab (like the app's dark cards),
+    // strongest over the flat face where the text sits, lighter toward the rounded rim
+    float tint = 0.0;
+    for (int k = 0; k < 10; k++) if (k == i) tint = uGlassTint[k];
+    vec3 smoke = mix(vec3(1.0), vec3(0.20, 0.185, 0.17), tint * mix(0.6, 1.0, h / max(T, 1.0)));
+    col = trans * absorb * smoke * (1.0 - F) * (1.0 - tirMask) + refl * (F + tirMask) * mix(1.0, 0.75, tint) + spec;
+    // a thin polished line where the flat face meets the rounded edge catches the light
+    float lip = exp(-pow((e - T * 0.92) / 1.6, 2.0));
+    col += refl * lip * 0.10 * (0.5 + 0.5 * max(N.y, 0.0));
     break;
   }
   if (!hit){
@@ -2106,6 +2118,7 @@ void main(){
       uGlassRect: { value: Array.from({ length: 10 }, () => new THREE.Vector4()) },
       uGlassRadius: { value: new Array(10).fill(24) },
       uGlassPress: { value: new Array(10).fill(0) },
+      uGlassTint: { value: new Array(10).fill(0) },
       uScreen: { value: new THREE.Vector2(1, 1) },
       uRipple: { value: new THREE.Vector4(0, 0, -10, 0) },
       uGlassTime: { value: 0 },
@@ -2443,6 +2456,7 @@ void main(){
         const r = rects[i];
         u.uGlassRect.value[i].set(r.x, lastH - r.y - r.h, r.w, r.h);
         u.uGlassRadius.value[i] = r.r ?? 24;
+        u.uGlassTint.value[i] = r.tint ?? 0;
         u.uGlassPress.value[i] = r.press ?? 0;
       }
     },

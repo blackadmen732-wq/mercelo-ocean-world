@@ -40,6 +40,7 @@ export function attachGlass(engine, { root = document, reducedMotion = false } =
   root.addEventListener('pointercancel', release);
 
   let last = [];
+  let lastCheck = 0;
   function update() {
     const now = performance.now();
     // Ease press amount back to 0 (spring-like) for a small "give" when tapped
@@ -51,11 +52,15 @@ export function attachGlass(engine, { root = document, reducedMotion = false } =
         animating = true;
       }
     });
-    if (now > dirtyUntil && !animating) return;
+    // Outside the dirty window still re-check a few times a second (cheap: a handful of rects),
+    // so a slow first frame or a missed layout event never leaves the glass off
+    if (now > dirtyUntil && !animating && now - lastCheck < 250) return;
+    lastCheck = now;
     const list = els().map((el) => {
       const r = el.getBoundingClientRect();
-      const radius = parseFloat(el.dataset.glassRadius || getComputedStyle(el).borderTopLeftRadius) || 24;
-      return { x: r.left, y: r.top, w: r.width, h: r.height, r: radius, press: press.get(el) || 0 };
+      const gr = el.dataset.glassRadius;
+      const radius = gr !== undefined && gr !== '' ? parseFloat(gr) : parseFloat(getComputedStyle(el).borderTopLeftRadius) || 24;
+      return { x: r.left, y: r.top, w: r.width, h: r.height, r: radius, tint: parseFloat(el.dataset.glassTint || '0') || 0, press: press.get(el) || 0 };
     });
     last = list;
     engine.setGlass(list);
