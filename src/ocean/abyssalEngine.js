@@ -50,6 +50,25 @@ export function beachHeightAt(x, z) {
   return carveStream(x, z, beachHeightBase(x, z));
 }
 
+// The two ground meshes: a coarse one for the whole beach and seabed, and a fine patch where
+// the stream cuts across it
+const BED = { w: 440, d: 460, seg: 112, cx: -20, cz: -24 };
+const STREAM_PATCH = { x0: 28, x1: 124, z0: 4, z1: 42, step: 0.35 };
+
+// Height of the ground as drawn: the coarse mesh is flat between vertices about 4 m apart, so
+// anything that has to sit exactly on it (feet, contact shade) samples the mesh, not the formula
+export function groundHeightAt(x, z) {
+  const P = STREAM_PATCH;
+  if (x > P.x0 + 0.6 && x < P.x1 - 0.6 && z > P.z0 + 0.6 && z < P.z1 - 0.6) return beachHeightAt(x, z);
+  const sx = BED.w / BED.seg, sz = BED.d / BED.seg;
+  const x0 = BED.cx - BED.w / 2, z0 = BED.cz - BED.d / 2;
+  const ix = Math.floor((x - x0) / sx), iz = Math.floor((z - z0) / sz);
+  const u = (x - x0) / sx - ix, v = (z - z0) / sz - iz;
+  const h = (i, k) => beachHeightAt(x0 + i * sx, z0 + k * sz);
+  if (u + v <= 1) return h(ix, iz) + (h(ix + 1, iz) - h(ix, iz)) * u + (h(ix, iz + 1) - h(ix, iz)) * v;
+  return h(ix + 1, iz + 1) + (h(ix, iz + 1) - h(ix + 1, iz + 1)) * (1 - u) + (h(ix + 1, iz) - h(ix + 1, iz + 1)) * (1 - v);
+}
+
 // Ground normals straight from the height function (central differences), so the coarse
 // ground and the fine stream patch shade the same where they meet
 function setGroundNormals(geo, e = 0.6) {
@@ -1105,12 +1124,9 @@ void main(){
   skyMesh.renderOrder = -1000;
 
   /* ── Expanded Seamless Sun-Drenched Golden Tropical Beach & Seabed ─────── */
-  const BED_W = 440.0;
-  const BED_D = 460.0;
-  const BED_SEG = 112;
-  const seabedGeo = new THREE.PlaneGeometry(BED_W, BED_D, BED_SEG, BED_SEG);
+  const seabedGeo = new THREE.PlaneGeometry(BED.w, BED.d, BED.seg, BED.seg);
   seabedGeo.rotateX(-Math.PI / 2);
-  seabedGeo.translate(-20.0, 0.0, -24.0);
+  seabedGeo.translate(BED.cx, 0.0, BED.cz);
   {
     const pos = seabedGeo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
@@ -1342,7 +1358,7 @@ void main(){
   // High-resolution ground where the stream cuts across the beach (the main ground mesh has
   // 4 m cells, too coarse for a 3 m wide stream bed). Same sand material and uniforms; the
   // main ground skips this rectangle so the two never overlap.
-  const SP = { x0: 28, x1: 124, z0: 4, z1: 42, step: 0.35 };
+  const SP = STREAM_PATCH;
   seabedMat.uniforms.uCutRect = { value: new THREE.Vector4(SP.x0 + 0.6, SP.z0 + 0.6, SP.x1 - 0.6, SP.z1 - 0.6) };
   const streamGroundGeo = new THREE.PlaneGeometry(SP.x1 - SP.x0, SP.z1 - SP.z0, Math.round((SP.x1 - SP.x0) / SP.step), Math.round((SP.z1 - SP.z0) / SP.step));
   streamGroundGeo.rotateX(-Math.PI / 2);

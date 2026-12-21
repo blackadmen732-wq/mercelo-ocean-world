@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { loadCachedGLTF, instantiateNormalized } from '../engine/assetPipeline.js';
-import { shoreXAt, beachHeightAt } from '../ocean/abyssalEngine.js';
+import { shoreXAt, groundHeightAt } from '../ocean/abyssalEngine.js';
 
 /**
  * Tropical Coconut Palms lining the curved golden coastal beach dunes (v4)
@@ -38,6 +38,54 @@ function addFrondWind(mat, windU, crown, height, phase) {
   mat.customProgramCacheKey = () => 'palmwind';
 }
 
+// Where the trunk meets the ground in the model (two trunks share one foot, well off the
+// middle of the model): the point to plant and lean each palm on.
+function trunkBase(gltf) {
+  gltf.scene.updateMatrixWorld(true);
+  const pts = [];
+  gltf.scene.traverse((o) => {
+    if (!o.isMesh || !/Tree_0/i.test(o.name)) return;
+    const a = o.geometry.attributes.position;
+    for (let i = 0; i < a.count; i++) pts.push(new THREE.Vector3().fromBufferAttribute(a, i).applyMatrix4(o.matrixWorld));
+  });
+  if (!pts.length) return null;
+  const lo = Math.min(...pts.map((v) => v.y));
+  const ring = pts.filter((v) => v.y < lo + 0.05);
+  return ring.reduce((s, v) => s.add(v), new THREE.Vector3()).divideScalar(ring.length);
+}
+
+// Soft shade where a trunk meets the sand, so it sits in the ground instead of on it
+function contactShadow() {
+  const size = 64;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const r = Math.hypot(x + 0.5 - size / 2, y + 0.5 - size / 2) / (size / 2);
+    const k = Math.max(0, 1 - r);
+    const o = (y * size + x) * 4;
+    data[o] = data[o + 1] = data[o + 2] = 255;
+    data[o + 3] = Math.round(255 * Math.min(1, k * k * 1.9));
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.magFilter = tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0x2b1a0c, map: tex, transparent: true, opacity: 0.72, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  });
+  // laid over the ground's own shape
+  return (cx, cz, radius) => {
+    const geo = new THREE.PlaneGeometry(radius * 2, radius * 2, 6, 6);
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i) + cx, z = pos.getZ(i) + cz;
+      pos.setXYZ(i, x, groundHeightAt(x, z) + 0.02, z);
+    }
+    geo.computeBoundingSphere();
+    return new THREE.Mesh(geo, mat);
+  };
+}
+
 export function createBeachPalms() {
   const group = new THREE.Group();
   const windU = { uWindT: { value: 0 } };
@@ -63,7 +111,7 @@ export function createBeachPalms() {
 
   const palms = SPECS.map((s, idx) => {
     const x = shoreXAt(s.z) + s.offset;
-    const y = beachHeightAt(x, s.z) - 0.18;
+    const y = groundHeightAt(x, s.z);
     const root = new THREE.Group();
     root.position.set(x, y, s.z);
     root.rotation.set(0, s.yaw, s.lean);
@@ -73,14 +121,29 @@ export function createBeachPalms() {
 
   loadCachedGLTF('./assets/models/palm.glb', { section: 'palms' })
     .then((gltf) => {
+      const base = trunkBase(gltf);
+      const shade = contactShadow();
       palms.forEach((p) => {
-        const { root } = instantiateNormalized(gltf, {
+        const { root, inner } = instantiateNormalized(gltf, {
           targetSize: p.height,
           anchor: 'bottom',
           envMapIntensity: 1.45,
         });
-        // Realistic golden-hour palm frond & bark shading:
-        // Lift dark baked textures, enable double-sided sunlit frond translucency & warm bounce!
+        if (base) {
+          // Lean from the foot of the trunk, sunk a little into the sand. The root moves to
+          // where the foot already stood, so every palm keeps its place in the frame
+          inner.updateMatrix();
+          const b = base.clone().applyMatrix4(inner.matrix);
+          inner.position.x -= b.x;
+          inner.position.z -= b.z;
+          inner.position.y -= b.y + 0.18 + p.lean * 0.5;
+          p.root.updateMatrix();
+          const at = b.setY(0).applyMatrix4(p.root.matrix);
+          p.root.position.set(at.x, groundHeightAt(at.x, at.z), at.z);
+          group.add(shade(at.x, at.z, 0.4 + p.height * 0.07));
+        }
+        // Palm shading by part: Tree_2 fronds and Tree_3 frond stems let light through,
+        // Tree_4 are the coconuts, Tree_0/1 the trunk and crown shaft.
         root.traverse((obj) => {
           if (!obj.isMesh || !obj.material) return;
           const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
@@ -88,29 +151,16 @@ export function createBeachPalms() {
             m.side = THREE.DoubleSide;
             if ('roughness' in m) m.roughness = Math.min(0.68, Math.max(0.42, m.roughness ?? 0.56));
             if ('metalness' in m) m.metalness = 0.0;
-            const isLeaf =
-              (obj.name && /leaf|frond|palm|foliage/i.test(obj.name)) ||
-              (m.name && /leaf|frond|palm|foliage|green/i.test(m.name));
-            if ('color' in m && m.color) {
-              // Brighten & warm foliage/bark so sunset light reveals texture instead of crushing to black
-              if (isLeaf) {
-                m.color.setRGB(
-                  Math.min(1, m.color.r * 1.45 + 0.14),
-                  Math.min(1, m.color.g * 1.55 + 0.18),
-                  Math.min(1, m.color.b * 1.10 + 0.04)
-                );
-              } else {
-                m.color.setRGB(
-                  Math.min(1, m.color.r * 1.35 + 0.14),
-                  Math.min(1, m.color.g * 1.25 + 0.11),
-                  Math.min(1, m.color.b * 1.15 + 0.07)
-                );
-              }
-            }
+            const isLeaf = /Tree_[23]/i.test(m.name || '');
+            const isNut = /Tree_4/i.test(m.name || '');
+            // Young coconuts are yellow-green, not orange
+            if (isNut && m.color) m.color.setRGB(0.66, 0.8, 0.45);
             if ('emissive' in m) {
-              // Subtle backlit golden-olive subsurface glow streaming through palm fronds!
-              m.emissive = new THREE.Color(isLeaf ? 0x465218 : 0x3b2816);
-              m.emissiveIntensity = isLeaf ? 0.34 : 0.18;
+              // Light through the fronds: the leaf's own texture glows a little, so the shaded
+              // side reads as sunlit green instead of black (and keeps its detail)
+              m.emissive = new THREE.Color(isLeaf ? 0xe4ee8a : 0x8a6a4a);
+              m.emissiveMap = m.map || null;
+              m.emissiveIntensity = isLeaf ? 0.34 : isNut ? 0.05 : 0.14;
             }
           });
         });
