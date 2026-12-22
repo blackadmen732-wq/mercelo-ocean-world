@@ -134,7 +134,7 @@ export const SETS = [
     sky: 'day',
     sun: { azim: 195 },
     golden: 0,
-    params: { ...DAY_WATER, clarity: 1.1, absorbR: 0.48, absorbG: 0.07, absorbB: 0.06, sssStrength: 4.2, amplitude: 0.55, surfHeight: 0.9, foamAmount: 0.7 },
+    params: { ...DAY_WATER, clarity: 1.1, absorbR: 0.48, absorbG: 0.07, absorbB: 0.06, sssStrength: 4.2, amplitude: 0.85, surfHeight: 0.9, foamAmount: 0.7 },
     scatter: '#06507a',
     sections: ['surfwave', 'birds'],
     cut: 'water',

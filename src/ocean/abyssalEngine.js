@@ -426,7 +426,7 @@ float waterSurfFoam(vec2 p, WaterSurf s, float footprint){
 }
 `;
 
-const GL_SKY_SAMPLE = `
+export const GL_SKY_SAMPLE = `
 uniform sampler2D uSkyTex;
 uniform vec3 uSunDir;
 
@@ -2388,6 +2388,8 @@ void main(){
     sceneO,
     sunDir,
     sunColor,
+    skyTexture: skyRT.texture,
+    hazeUniform: seabedMat.uniforms.uHaze,
     params: P,
     probePositions,
     probeResults,
