@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#fbf5ec" />
+  <meta name="theme-color" content="#3a1d1b" />
   <title>Mila plans · Mercelo</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%23ec7c26'/></svg>" />
   <link rel="preload" as="image" href="./poster.webp" media="(min-aspect-ratio: 4/5)" fetchpriority="high" />
@@ -11,14 +11,14 @@
   <link rel="stylesheet" href="./src/styles.css" />
 </head>
 <body data-page="plans">
-  <!-- Still picture of the scene: paints instantly, stays for devices that can't run the live 3D -->
+  <!-- The still photo paints instantly; the film (the same photo, moving) fades in over it -->
   <picture>
     <source media="(max-aspect-ratio: 4/5)" srcset="./poster-tall.webp" />
     <img id="world-poster" src="./poster.webp" alt="" fetchpriority="high" decoding="async" />
   </picture>
-  <canvas id="ocean-canvas"></canvas>
+  <video id="world-film" muted loop playsinline preload="auto" disablepictureinpicture disableremoteplayback tabindex="-1" aria-hidden="true"></video>
 
   <main id="pricing" class="pg" data-kind="plans"></main>
-  <script type="module" src="./src/boot.js"></script>
+  <script type="module" src="./src/plansPage.js"></script>
 </body>
 </html>

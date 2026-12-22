@@ -11,6 +11,17 @@ the main `mercelo` app repo and is not live anywhere.
   real thing, or tell him first if it can't be done or costs more than his budget.
   GPU (Runpod) budget he set: $6 total. About $1.14 went on an earlier Blender bake; nothing since.
 
+## Parked (Dec 22)
+
+Mark chose a different look for the plans page: one horizon that never moves while the ground under it keeps changing
+(mercelo PR #11, `components/HorizonFilm.jsx`). So nothing here is on its way to the site. What the branch holds:
+
+- Newest commit: the plan pages in real liquid glass over a photo of a real sunrise (`src/glass/`, adapted from the MIT
+  project liquid-glass-studio; `src/scene.js`; `src/plansPage.js`). Mark did not want glass everywhere.
+- One commit back (`4b33cbb`): the same pages on light cards over the live 3D ocean.
+
+`index.html` still opens the 3D ocean itself. The notes below are about that 3D version.
+
 ## Run it
 
 ```

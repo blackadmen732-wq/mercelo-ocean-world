@@ -22,6 +22,7 @@ const fmt = (n) => n.toLocaleString('en-US');
 const check = '<svg class="pg-ck" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg>';
 const YEARLY_SAVING = Math.round((1 - PLANS.business.yearly / (PLANS.business.monthly * 12)) * 100);
 const MAX_PACKS = 20; // the app's buildQuote caps conversation packs at 20
+const GOLD = ' data-glass-tint="150 62 20 0.2"'; // the best-value card is a touch warmer
 const priceOf = (p, yearly) => (yearly ? p.yearly : p.monthly);
 
 // Same key and shape the app's lib/plan-pick.js reads, so the pick carries over on mercelo.app
@@ -38,7 +39,7 @@ const wordmark = (cls = '') =>
 
 function header() {
   return `<header class="pg-top">
-    <div class="pg-top-inner">
+    <div class="pg-top-inner" data-glass="bar">
       ${wordmark()}
       <nav class="pg-links" aria-label="Main">
         <a class="pg-plain pg-how" href="${APP}/#how">How it works</a>
@@ -64,9 +65,9 @@ function footer() {
   </footer>`;
 }
 
-// The two tabs: one glass pill, the lit half slides to the page you're on
+// The two tabs: one glass pill, the lit half sits on the page you're on
 function tabs(current) {
-  return `<div class="pg-tabs" data-glass data-glass-radius="16" data-glass-tint="0">
+  return `<div class="pg-tabs" data-glass="pill">
     <a href="./plans.html"${current === 'plans' ? ' aria-current="page"' : ''}>Mila plans</a>
     <a href="./websites.html"${current === 'sites' ? ' aria-current="page"' : ''}>Websites</a>
     <span class="pg-tab-pill at-${current}" aria-hidden="true"></span>
@@ -77,7 +78,7 @@ function planCard(id) {
   const p = PLANS[id];
   const feats = CARD_FEATURES[id].filter(([, soon]) => !soon).map(([f]) => `<li>${check}${esc(f)}</li>`).join('');
   const next = CARD_FEATURES[id].filter(([, soon]) => soon).map(([f]) => f);
-  return `<article class="pg-card${p.recommended ? ' rec' : ''}" data-glass data-glass-radius="22" data-glass-tint="0">
+  return `<article class="pg-card${p.recommended ? ' rec' : ''}" data-glass="card"${p.recommended ? GOLD : ''}>
     ${p.recommended ? '<span class="pg-badge">Best value</span>' : ''}
     ${planArt(id)}
     <h2 class="pg-name">${esc(p.name)}</h2>
@@ -92,7 +93,7 @@ function planCard(id) {
 
 function siteCard(w) {
   const coming = w.coming || [];
-  return `<article class="pg-card pg-site${w.recommended ? ' rec' : ''}" data-glass data-glass-radius="22" data-glass-tint="0">
+  return `<article class="pg-card pg-site${w.recommended ? ' rec' : ''}" data-glass="card"${w.recommended ? GOLD : ''}>
     ${w.recommended ? '<span class="pg-badge">Best value</span>' : ''}
     ${planArt(w.id)}
     <h2 class="pg-name">${esc(w.name)}</h2>
@@ -142,7 +143,7 @@ function compareTable() {
       return `<tr role="row"${price}><th role="rowheader" scope="row">${esc(r.label)}${r.soon ? ' <span class="pg-soon">Soon</span>' : ''}${note ? `<small>${esc(note)}</small>` : ''}</th>${r.values.map(cell).join('')}</tr>`;
     })
     .join('');
-  return `<details class="pg-compare" data-glass data-glass-radius="18" data-glass-tint="0"><summary>Compare every feature</summary><div class="pg-scroll"><table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col"><span class="sr-only">Feature</span></th>${head}</tr></thead><tbody role="rowgroup">${rows}</tbody></table></div></details>`;
+  return `<div class="pg-compare" data-glass="card"><details><summary>Compare every feature</summary><div class="pg-scroll"><table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col"><span class="sr-only">Feature</span></th>${head}</tr></thead><tbody role="rowgroup">${rows}</tbody></table></div></details></div>`;
 }
 
 /* ---------- "Make it yours": pick a plan, add accounts and conversations, watch the bill write itself ---------- */
@@ -154,7 +155,7 @@ const stroke = () =>
   '<svg class="ink-stroke" viewBox="0 0 120 10" preserveAspectRatio="none" aria-hidden="true"><path d="M2 7.2c14-3.4 30-4.6 47-3.9 15 .6 25 2.2 39 1.6 10-.4 19-1.8 30-3.4" pathLength="1"/></svg>';
 
 function builderHtml() {
-  return `<section class="pb" aria-labelledby="pb-title" data-glass data-glass-radius="20" data-glass-tint="0">
+  return `<section class="pb" aria-labelledby="pb-title" data-glass="card">
     <div class="pb-pick">
       <h2 id="pb-title" class="pb-title">Make it yours</h2>
       <p class="pb-sub">Start with a plan. Add accounts whenever you grow.</p>
@@ -282,25 +283,25 @@ export function renderPricingPage(root, kind) {
         <header class="pg-hero">
           <h1 id="pg-title" class="pg-title">Pick how much Mila handles</h1>
           <p class="pg-lede">One price. No cut of your sales.</p>
-          ${tabs('plans')}
+          <div class="pg-pills">
+            ${tabs('plans')}
+            <div class="pg-tabs pg-period" role="group" aria-label="How to pay" data-glass="pill">
+              <button type="button" data-period="m" aria-pressed="true">Monthly</button>
+              <button type="button" data-period="y" aria-pressed="false">Yearly <em>Save ${YEARLY_SAVING}%</em></button>
+              <span class="pg-tab-pill" aria-hidden="true"></span>
+            </div>
+          </div>
         </header>
-        <div class="pg-period" data-glass data-glass-radius="999" data-glass-tint="0">
-          <span class="on" data-period="m">Monthly</span>
-          <button type="button" role="switch" aria-checked="false" aria-label="Pay yearly" class="pg-switch"><span></span></button>
-          <span data-period="y">Yearly <em>Save ${YEARLY_SAVING}%</em></span>
-        </div>
         ${cardGrid(PLAN_ORDER.map(planCard).join(''))}
         ${compareTable()}
         ${builderHtml()}
       </section>`;
     const redrawBuilder = wireBuilder(root, () => yearly);
-    const sw = root.querySelector('.pg-switch');
+    const period = root.querySelector('.pg-period');
     const setYearly = (on) => {
       if (on === yearly) return;
       yearly = on;
-      sw.setAttribute('aria-checked', String(yearly));
-      root.querySelector('[data-period="m"]').classList.toggle('on', !yearly);
-      root.querySelector('[data-period="y"]').classList.toggle('on', yearly);
+      period.querySelectorAll('[data-period]').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.period === 'y') === yearly)));
       PLAN_ORDER.forEach((id) => {
         const p = PLANS[id];
         const el = root.querySelector(`[data-price="${id}"]`);
@@ -312,22 +313,18 @@ export function renderPricingPage(root, kind) {
       root.querySelectorAll('[data-price-row] td').forEach((td, i) => { td.textContent = `$${priceOf(PLANS[PLAN_ORDER[i]], yearly)}/${yearly ? 'yr' : 'mo'}`; });
       redrawBuilder();
     };
-    sw.addEventListener('click', () => setYearly(!yearly));
-    // the words Monthly / Yearly work too
-    root.querySelector('[data-period="m"]').addEventListener('click', () => setYearly(false));
-    root.querySelector('[data-period="y"]').addEventListener('click', () => setYearly(true));
-    root.querySelector('.pg-compare').addEventListener('toggle', () => root.dispatchEvent(new CustomEvent('glass:layout', { bubbles: true })));
+    period.querySelectorAll('[data-period]').forEach((b) => b.addEventListener('click', () => setYearly(b.dataset.period === 'y')));
+    root.querySelector('.pg-compare details').addEventListener('toggle', () => root.dispatchEvent(new CustomEvent('glass:layout', { bubbles: true })));
     root.querySelectorAll('.pg-cta[data-plan]').forEach((a) => a.addEventListener('click', () => savePick(a.dataset.plan, yearly)));
   } else {
     root.innerHTML = `<section class="pg-stage" aria-labelledby="pg-title">
         <header class="pg-hero">
           <h1 id="pg-title" class="pg-title">Your website, built and run for you</h1>
           <p class="pg-lede">One price. No cut of your sales.</p>
-          ${tabs('sites')}
-          <p class="pg-sites-lede">Pick a plan. We design it, build it and keep it running.</p>
+          <div class="pg-pills">${tabs('sites')}</div>
         </header>
         ${cardGrid(WEBSITES.map(siteCard).join(''))}
-        <p class="pg-promise" data-glass data-glass-radius="16" data-glass-tint="0">Nothing is charged when you send a request. We reply by email to plan your site. Mila plans are separate, and domain renewals are billed at cost.</p>
+        <p class="pg-promise" data-glass="pill">Pick a plan. We design it, build it and keep it running. Nothing is charged when you send a request. We reply by email to plan your site. Mila plans are separate, and domain renewals are billed at cost.</p>
       </section>`;
   }
   root.insertAdjacentHTML('afterend', footer());
