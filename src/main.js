@@ -287,8 +287,12 @@ function boot() {
       engine.setSkyHdr(tex, { yaw: tex.userData.sunAz - wantAz, gain: tex.userData.gain, sunDirection });
     }
     Object.entries(set.params || {}).forEach(([k, v]) => engine.setParam(k, v));
-    engine.params.scatter.set(set.scatter || '#052a38');
+    // Open water: a bright clear blue by day, deep teal against the low sun
+    engine.params.scatter.set(set.scatter || (set.golden ? '#07333f' : '#0a4e6e'));
     engine.setGrade(set.golden || 0);
+    sailboat.setMood(set.golden || 0);
+    farBoats.forEach((b) => b.setMood(set.golden || 0));
+    seabirds.setMood(set.golden || 0);
     // Light haze in the humid air: far palms, trees and the end of the beach fade toward the
     // photo's own horizon colour, which gives the scene its depth
     if (tex.userData.horizon) {
