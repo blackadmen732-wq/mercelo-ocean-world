@@ -5,12 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>mercelo. — Living Ocean &amp; Beach World (GPU FFT)</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%23ec7c26'/></svg>" />
-  <link rel="preload" as="image" href="./poster.webp" fetchpriority="high" />
+  <link rel="preload" as="image" href="./poster.webp" media="(min-aspect-ratio: 4/5)" fetchpriority="high" />
+  <link rel="preload" as="image" href="./poster-tall.webp" media="(max-aspect-ratio: 4/5)" fetchpriority="high" />
   <link rel="stylesheet" href="./src/styles.css" />
 </head>
 <body>
   <!-- Still picture of the scene: paints instantly, stays for devices that can't run the live 3D -->
-  <img id="world-poster" src="./poster.webp" alt="" fetchpriority="high" decoding="async" />
+  <picture>
+    <source media="(max-aspect-ratio: 4/5)" srcset="./poster-tall.webp" />
+    <img id="world-poster" src="./poster.webp" alt="" fetchpriority="high" decoding="async" />
+  </picture>
   <canvas id="ocean-canvas"></canvas>
 
   <!-- Minimal World-Only Director HUD + Collapsible Live Sliders (NO subscription UI yet) -->

@@ -11,6 +11,30 @@ export function createSailboat(engine, opts = {}) {
   const holder = new THREE.Group();
   root.add(holder);
 
+  let golden = 1; // which light the boat is dressed for (see setMood)
+  const sailMats = [];
+  const hullMats = [];
+
+  function applyMood() {
+    hullMats.forEach(({ mat, base }) => {
+      mat.color.copy(base);
+      if (golden > 0.5) mat.color.multiply(new THREE.Color(0.98, 0.92, 0.84));
+    });
+    sailMats.forEach(({ mat, base }) => {
+      mat.color.copy(base);
+      if (!mat.emissive) return;
+      // Midday: white canvas with daylight coming through. Low sun: warm canvas lit from behind.
+      if (golden > 0.5) {
+        mat.color.multiply(new THREE.Color(1.0, 0.93, 0.83));
+        mat.emissive.setHex(0x6e3610);
+        mat.emissiveIntensity = 0.3;
+      } else {
+        mat.emissive.setHex(0x8f98a3);
+        mat.emissiveIntensity = 0.32;
+      }
+    });
+  }
+
   loadCachedGLTF('./assets/models/yacht.glb', { section: 'yacht' })
     .then((gltf) => {
       const { root: yachtRoot } = instantiateNormalized(gltf, {
@@ -19,28 +43,30 @@ export function createSailboat(engine, opts = {}) {
         envMapIntensity: 0.95,
       });
 
-      // Harmonize sailboat PBR materials + add warm backlit sunset translucency to sails
+      const hullBox = new THREE.Box3();
+      yachtRoot.updateMatrixWorld(true);
       yachtRoot.traverse((obj) => {
         if (!obj.isMesh || !obj.material) return;
-        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-        mats.forEach((m) => {
-          if ('roughness' in m) m.roughness = Math.max(0.28, m.roughness ?? 0.48);
-          if ('color' in m && m.color) {
-            const lum = m.color.r * 0.3 + m.color.g * 0.59 + m.color.b * 0.11;
-            m.color.multiply(new THREE.Color(0.98, 0.90, 0.80));
-            // Light-colored sails catch warm golden sunset glow when backlit!
-            if (lum > 0.55 && 'emissive' in m) {
-              m.emissive = new THREE.Color(0x6e3610);
-              m.emissiveIntensity = 0.28;
-            }
-          }
-        });
+        // Every part is exported as "blended", so none of them wrote depth and the sea was
+        // drawn straight over the hull. The textures are solid, so draw them as solid.
+        obj.material = obj.material.clone();
+        const m = obj.material;
+        m.transparent = false;
+        m.depthWrite = true;
+        m.alphaTest = 0.5;
+        if ('roughness' in m) m.roughness = Math.max(0.28, m.roughness ?? 0.48);
+        const entry = { mat: m, base: m.color.clone() };
+        if (/canvas/i.test(m.name)) sailMats.push(entry);
+        else hullMats.push(entry);
+        if (/bottom_boat|top_boat/i.test(m.name)) hullBox.expandByObject(obj, true);
       });
+      applyMood();
 
-      const box = new THREE.Box3().setFromObject(yachtRoot);
-      const sz = box.getSize(new THREE.Vector3());
-      // Seat hull cleanly so teak gunwales & cockpit ride clearly above swells!
-      yachtRoot.position.y -= sz.y * 0.004;
+      // Float the hull at its waterline: the model's lowest point is the rudder, so
+      // standing it on that left the whole boat riding above the sea.
+      if (!hullBox.isEmpty()) {
+        yachtRoot.position.y -= hullBox.min.y + (hullBox.max.y - hullBox.min.y) * 0.3;
+      }
       holder.add(yachtRoot);
     })
     .catch((err) => console.warn('yacht.glb load warning:', err));
@@ -49,7 +75,7 @@ export function createSailboat(engine, opts = {}) {
     x,
     z,
     heading,
-    smoothY: -0.28,
+    smoothY: -0.1,
     smoothPitch: 0,
     smoothRoll: 0,
   };
@@ -98,6 +124,11 @@ export function createSailboat(engine, opts = {}) {
     root,
     getPosition(out = new THREE.Vector3()) {
       return out.copy(root.position);
+    },
+    /** 0 = daylight, 1 = golden hour */
+    setMood(g) {
+      golden = g;
+      applyMood();
     },
     update,
   };

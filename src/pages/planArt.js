@@ -28,8 +28,9 @@ function accounts(kind) {
   const branches = tree(kind);
   const travelers = branches.filter((b) => b.from === HUB).slice(0, 3);
   const lines = branches.map((b, i) => `<path class="pa-line s${i}" d="${stem(b.from, b.to)}" pathLength="1"/>`).join('');
+  // each dot stays hidden until its own motion starts, or it would sit in the drawing's corner
   const msgs = travelers
-    .map((b, i) => `<circle class="pa-msg" r="2.2"><animateMotion dur="${2.2 + i * 0.5}s" begin="${1.6 + i * 0.7}s" repeatCount="indefinite" path="${stem(b.from, b.to)}"/></circle>`)
+    .map((b, i) => `<circle class="pa-msg" r="2.2" style="animation-delay:${1.6 + i * 0.7}s"><animateMotion dur="${2.2 + i * 0.5}s" begin="${1.6 + i * 0.7}s" repeatCount="indefinite" path="${stem(b.from, b.to)}"/></circle>`)
     .join('');
   const nodes = branches
     .map(

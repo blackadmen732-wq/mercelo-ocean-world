@@ -50,6 +50,25 @@ export function beachHeightAt(x, z) {
   return carveStream(x, z, beachHeightBase(x, z));
 }
 
+// The two ground meshes: a coarse one for the whole beach and seabed, and a fine patch where
+// the stream cuts across it
+const BED = { w: 440, d: 460, seg: 112, cx: -20, cz: -24 };
+const STREAM_PATCH = { x0: 28, x1: 124, z0: 4, z1: 42, step: 0.35 };
+
+// Height of the ground as drawn: the coarse mesh is flat between vertices about 4 m apart, so
+// anything that has to sit exactly on it (feet, contact shade) samples the mesh, not the formula
+export function groundHeightAt(x, z) {
+  const P = STREAM_PATCH;
+  if (x > P.x0 + 0.6 && x < P.x1 - 0.6 && z > P.z0 + 0.6 && z < P.z1 - 0.6) return beachHeightAt(x, z);
+  const sx = BED.w / BED.seg, sz = BED.d / BED.seg;
+  const x0 = BED.cx - BED.w / 2, z0 = BED.cz - BED.d / 2;
+  const ix = Math.floor((x - x0) / sx), iz = Math.floor((z - z0) / sz);
+  const u = (x - x0) / sx - ix, v = (z - z0) / sz - iz;
+  const h = (i, k) => beachHeightAt(x0 + i * sx, z0 + k * sz);
+  if (u + v <= 1) return h(ix, iz) + (h(ix + 1, iz) - h(ix, iz)) * u + (h(ix, iz + 1) - h(ix, iz)) * v;
+  return h(ix + 1, iz + 1) + (h(ix, iz + 1) - h(ix + 1, iz + 1)) * (1 - u) + (h(ix + 1, iz) - h(ix + 1, iz + 1)) * (1 - v);
+}
+
 // Ground normals straight from the height function (central differences), so the coarse
 // ground and the fine stream patch shade the same where they meet
 function setGroundNormals(geo, e = 0.6) {
@@ -407,7 +426,7 @@ float waterSurfFoam(vec2 p, WaterSurf s, float footprint){
 }
 `;
 
-const GL_SKY_SAMPLE = `
+export const GL_SKY_SAMPLE = `
 uniform sampler2D uSkyTex;
 uniform vec3 uSunDir;
 
@@ -1105,12 +1124,9 @@ void main(){
   skyMesh.renderOrder = -1000;
 
   /* ── Expanded Seamless Sun-Drenched Golden Tropical Beach & Seabed ─────── */
-  const BED_W = 440.0;
-  const BED_D = 460.0;
-  const BED_SEG = 112;
-  const seabedGeo = new THREE.PlaneGeometry(BED_W, BED_D, BED_SEG, BED_SEG);
+  const seabedGeo = new THREE.PlaneGeometry(BED.w, BED.d, BED.seg, BED.seg);
   seabedGeo.rotateX(-Math.PI / 2);
-  seabedGeo.translate(-20.0, 0.0, -24.0);
+  seabedGeo.translate(BED.cx, 0.0, BED.cz);
   {
     const pos = seabedGeo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
@@ -1250,18 +1266,29 @@ void main(){
   vec3 V = normalize(uCamPos - vW);
 
   // Measured albedo of white coral sand is about 0.6-0.7 (not 1.0), which keeps grain
-  // and ripple shading visible instead of clipping to flat white in the sun
-  vec3 drySand = vec3(0.80, 0.755, 0.67) * grainVarC;
-  vec3 wetSand = vec3(0.50, 0.445, 0.36) * grainVarC;
+  // and ripple shading visible instead of clipping to flat white in the sun. Warm cream,
+  // the colour of sunlit coral sand
+  // Low sun already colours the sand gold, so its own colour stays paler then
+  float highSunSand = smoothstep(0.12, 0.5, uSunDir.y);
+  vec3 drySand = mix(vec3(0.78, 0.715, 0.61), vec3(0.80, 0.675, 0.49), highSunSand) * grainVarC;
+  vec3 wetSand = mix(vec3(0.49, 0.43, 0.34), vec3(0.50, 0.41, 0.29), highSunSand) * grainVarC;
   vec3 alb = mix(drySand, wetSand, wetness * 0.85);
+  // Under clear water the sand stays pale, so the shallows read turquoise rather than yellow
+  alb = mix(alb, vec3(0.79, 0.755, 0.66) * grainVarC, smoothstep(-0.05, -0.5, vW.y));
 
   // Realistic golden-hour wrap sunlight + luminous warm sky dome irradiance
   vec3 effSunDir = normalize(vec3(uSunDir.x, max(uSunDir.y, 0.28), uSunDir.z));
   // Sand is a rough diffuse surface: plain N.L with a little wrap for the grains'
   // own light scattering, and the sky dome above as fill
   float ndl = sat(dot(N, effSunDir) * 0.88 + 0.12);
-  vec3 directSun = uSunColor * 0.62 * ndl;
+  // A high midday sun would push the sand past white, so it gets less weight than a low one
+  float noon = smoothstep(0.2, 0.62, uSunDir.y);
+  vec3 directSun = uSunColor * mix(0.62, 0.50, noon) * ndl;
   vec3 skyIrrad  = sampleSky(vec3(0.0, 1.0, 0.0), 0.9) * 0.9 + sampleSky(normalize(vec3(N.x, 0.35, N.z)), 0.9) * 0.25;
+  // Light bounced off the sunlit sand all around: shade stays warm and open, not slate blue
+  float skyLum = dot(skyIrrad, vec3(0.2126, 0.7152, 0.0722));
+  skyIrrad = mix(skyIrrad, skyLum * vec3(1.08, 1.0, 0.90), 0.45);
+  vec3 bounce = uSunColor * vec3(1.0, 0.80, 0.56) * 0.06;
   float bakedShadow = 1.0, bakedAO = 1.0;
   if (uBakeSel.x + uBakeSel.y + uBakeSel.z > 0.0){
     vec2 buv = (vW.xz - uBakeRect.xy) / uBakeRect.zw;
@@ -1279,7 +1306,7 @@ void main(){
   }
   directSun *= bakedShadow;
   skyIrrad *= bakedAO;
-  vec3 col = alb * (directSun * 0.88 + skyIrrad * 0.78);
+  vec3 col = alb * (directSun * 0.88 + skyIrrad * 0.78 + bounce * bakedAO);
 
   if (vW.y >= -0.05){
     // Rough-surface sheen of dry sand (GGX, roughness 0.75) and the odd quartz grain that
@@ -1342,7 +1369,7 @@ void main(){
   // High-resolution ground where the stream cuts across the beach (the main ground mesh has
   // 4 m cells, too coarse for a 3 m wide stream bed). Same sand material and uniforms; the
   // main ground skips this rectangle so the two never overlap.
-  const SP = { x0: 28, x1: 124, z0: 4, z1: 42, step: 0.35 };
+  const SP = STREAM_PATCH;
   seabedMat.uniforms.uCutRect = { value: new THREE.Vector4(SP.x0 + 0.6, SP.z0 + 0.6, SP.x1 - 0.6, SP.z1 - 0.6) };
   const streamGroundGeo = new THREE.PlaneGeometry(SP.x1 - SP.x0, SP.z1 - SP.z0, Math.round((SP.x1 - SP.x0) / SP.step), Math.round((SP.z1 - SP.z0) / SP.step));
   streamGroundGeo.rotateX(-Math.PI / 2);
@@ -2089,15 +2116,17 @@ void main(){
   col *= uExposure;
   // Golden sets: daylight white balance, the way a camera set to daylight records a low sun.
   // The photographed skies were balanced neutral; this puts back the amber of the light.
-  col *= mix(vec3(1.0), vec3(1.16, 0.90, 0.58), clamp(uGolden, 0.0, 1.0));
+  col *= mix(vec3(1.0), vec3(1.14, 0.93, 0.64), clamp(uGolden, 0.0, 1.0));
   col = aces(max(col, vec3(0.0)));
   // Colour grade per set. Daylight: clean saturation and contrast, neutral like a camera.
   // Golden (dusk set only): warmth in the highlights, a hint of teal in the shadows.
   float lumG = dot(col, vec3(0.2126, 0.7152, 0.0722));
-  col = mix(vec3(lumG), col, mix(1.10, 1.14, uGolden));
-  col = mix(col, col * col * (3.0 - 2.0 * col), mix(0.28, 0.35, uGolden));
-  // Golden: amber highlights and mids, deeper teal-blue shadows (split tone like golden-hour photos)
-  vec3 goldTone = mix(vec3(0.92, 0.98, 1.04), vec3(1.10, 0.97, 0.74), smoothstep(0.08, 0.75, lumG));
+  col = mix(vec3(lumG), col, mix(1.17, 1.14, uGolden));
+  col = mix(col, col * col * (3.0 - 2.0 * col), mix(0.22, 0.27, uGolden));
+  // Airy: lift the darkest tones so nothing in the frame goes muddy behind the plan cards
+  col = col + (1.0 - col) * (1.0 - col) * (1.0 - col) * mix(vec3(0.020, 0.021, 0.022), vec3(0.030, 0.023, 0.014), uGolden);
+  // Golden: amber highlights and mids, soft teal shadows (split tone like golden-hour photos)
+  vec3 goldTone = mix(vec3(0.95, 0.99, 1.03), vec3(1.09, 0.975, 0.77), smoothstep(0.08, 0.75, lumG));
   col *= mix(vec3(1.0), goldTone, uGolden);
   col = clamp(col, 0.0, 1.0);
   // Hidden cut between sets: a flash of sunlight or a dip through water
@@ -2113,7 +2142,7 @@ void main(){
       uTexel: { value: new THREE.Vector2() }, uSunScreen: { value: new THREE.Vector2(0.5, 0.5) },
       uExposure: { value: P.exposure }, uBloomStr: { value: ENABLE_BLOOM ? P.bloom : 0.0 },
       uUnder: { value: 0 }, uUWDensity: { value: 0.072 }, uTime: { value: 0 },
-      uVignette: { value: 0.24 }, uDroplets: { value: 0 }, uSunVis: { value: 0 },
+      uVignette: { value: 0.14 }, uDroplets: { value: 0 }, uSunVis: { value: 0 },
       uGlassCount: { value: 0 },
       uGlassRect: { value: Array.from({ length: 10 }, () => new THREE.Vector4()) },
       uGlassRadius: { value: new Array(10).fill(24) },
@@ -2372,6 +2401,8 @@ void main(){
     sceneO,
     sunDir,
     sunColor,
+    skyTexture: skyRT.texture,
+    hazeUniform: seabedMat.uniforms.uHaze,
     params: P,
     probePositions,
     probeResults,
