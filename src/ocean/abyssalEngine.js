@@ -1266,18 +1266,29 @@ void main(){
   vec3 V = normalize(uCamPos - vW);
 
   // Measured albedo of white coral sand is about 0.6-0.7 (not 1.0), which keeps grain
-  // and ripple shading visible instead of clipping to flat white in the sun
-  vec3 drySand = vec3(0.80, 0.755, 0.67) * grainVarC;
-  vec3 wetSand = vec3(0.50, 0.445, 0.36) * grainVarC;
+  // and ripple shading visible instead of clipping to flat white in the sun. Warm cream,
+  // the colour of sunlit coral sand
+  // Low sun already colours the sand gold, so its own colour stays paler then
+  float highSunSand = smoothstep(0.12, 0.5, uSunDir.y);
+  vec3 drySand = mix(vec3(0.78, 0.715, 0.61), vec3(0.80, 0.675, 0.49), highSunSand) * grainVarC;
+  vec3 wetSand = mix(vec3(0.49, 0.43, 0.34), vec3(0.50, 0.41, 0.29), highSunSand) * grainVarC;
   vec3 alb = mix(drySand, wetSand, wetness * 0.85);
+  // Under clear water the sand stays pale, so the shallows read turquoise rather than yellow
+  alb = mix(alb, vec3(0.79, 0.755, 0.66) * grainVarC, smoothstep(-0.05, -0.5, vW.y));
 
   // Realistic golden-hour wrap sunlight + luminous warm sky dome irradiance
   vec3 effSunDir = normalize(vec3(uSunDir.x, max(uSunDir.y, 0.28), uSunDir.z));
   // Sand is a rough diffuse surface: plain N.L with a little wrap for the grains'
   // own light scattering, and the sky dome above as fill
   float ndl = sat(dot(N, effSunDir) * 0.88 + 0.12);
-  vec3 directSun = uSunColor * 0.62 * ndl;
+  // A high midday sun would push the sand past white, so it gets less weight than a low one
+  float noon = smoothstep(0.2, 0.62, uSunDir.y);
+  vec3 directSun = uSunColor * mix(0.62, 0.50, noon) * ndl;
   vec3 skyIrrad  = sampleSky(vec3(0.0, 1.0, 0.0), 0.9) * 0.9 + sampleSky(normalize(vec3(N.x, 0.35, N.z)), 0.9) * 0.25;
+  // Light bounced off the sunlit sand all around: shade stays warm and open, not slate blue
+  float skyLum = dot(skyIrrad, vec3(0.2126, 0.7152, 0.0722));
+  skyIrrad = mix(skyIrrad, skyLum * vec3(1.08, 1.0, 0.90), 0.45);
+  vec3 bounce = uSunColor * vec3(1.0, 0.80, 0.56) * 0.06;
   float bakedShadow = 1.0, bakedAO = 1.0;
   if (uBakeSel.x + uBakeSel.y + uBakeSel.z > 0.0){
     vec2 buv = (vW.xz - uBakeRect.xy) / uBakeRect.zw;
@@ -1295,7 +1306,7 @@ void main(){
   }
   directSun *= bakedShadow;
   skyIrrad *= bakedAO;
-  vec3 col = alb * (directSun * 0.88 + skyIrrad * 0.78);
+  vec3 col = alb * (directSun * 0.88 + skyIrrad * 0.78 + bounce * bakedAO);
 
   if (vW.y >= -0.05){
     // Rough-surface sheen of dry sand (GGX, roughness 0.75) and the odd quartz grain that
@@ -2105,15 +2116,17 @@ void main(){
   col *= uExposure;
   // Golden sets: daylight white balance, the way a camera set to daylight records a low sun.
   // The photographed skies were balanced neutral; this puts back the amber of the light.
-  col *= mix(vec3(1.0), vec3(1.16, 0.90, 0.58), clamp(uGolden, 0.0, 1.0));
+  col *= mix(vec3(1.0), vec3(1.14, 0.93, 0.64), clamp(uGolden, 0.0, 1.0));
   col = aces(max(col, vec3(0.0)));
   // Colour grade per set. Daylight: clean saturation and contrast, neutral like a camera.
   // Golden (dusk set only): warmth in the highlights, a hint of teal in the shadows.
   float lumG = dot(col, vec3(0.2126, 0.7152, 0.0722));
-  col = mix(vec3(lumG), col, mix(1.10, 1.14, uGolden));
-  col = mix(col, col * col * (3.0 - 2.0 * col), mix(0.28, 0.35, uGolden));
-  // Golden: amber highlights and mids, deeper teal-blue shadows (split tone like golden-hour photos)
-  vec3 goldTone = mix(vec3(0.92, 0.98, 1.04), vec3(1.10, 0.97, 0.74), smoothstep(0.08, 0.75, lumG));
+  col = mix(vec3(lumG), col, mix(1.17, 1.14, uGolden));
+  col = mix(col, col * col * (3.0 - 2.0 * col), mix(0.22, 0.27, uGolden));
+  // Airy: lift the darkest tones so nothing in the frame goes muddy behind the plan cards
+  col = col + (1.0 - col) * (1.0 - col) * (1.0 - col) * mix(vec3(0.020, 0.021, 0.022), vec3(0.030, 0.023, 0.014), uGolden);
+  // Golden: amber highlights and mids, soft teal shadows (split tone like golden-hour photos)
+  vec3 goldTone = mix(vec3(0.95, 0.99, 1.03), vec3(1.09, 0.975, 0.77), smoothstep(0.08, 0.75, lumG));
   col *= mix(vec3(1.0), goldTone, uGolden);
   col = clamp(col, 0.0, 1.0);
   // Hidden cut between sets: a flash of sunlight or a dip through water
@@ -2129,7 +2142,7 @@ void main(){
       uTexel: { value: new THREE.Vector2() }, uSunScreen: { value: new THREE.Vector2(0.5, 0.5) },
       uExposure: { value: P.exposure }, uBloomStr: { value: ENABLE_BLOOM ? P.bloom : 0.0 },
       uUnder: { value: 0 }, uUWDensity: { value: 0.072 }, uTime: { value: 0 },
-      uVignette: { value: 0.24 }, uDroplets: { value: 0 }, uSunVis: { value: 0 },
+      uVignette: { value: 0.14 }, uDroplets: { value: 0 }, uSunVis: { value: 0 },
       uGlassCount: { value: 0 },
       uGlassRect: { value: Array.from({ length: 10 }, () => new THREE.Vector4()) },
       uGlassRadius: { value: new Array(10).fill(24) },
