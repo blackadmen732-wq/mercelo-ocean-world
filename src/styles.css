@@ -422,7 +422,9 @@ body[data-page] #ocean-canvas { height: 100%; }
 .pg-title { margin: 0 auto; max-width: 15ch; font: 800 clamp(2.2rem, 1.5rem + 3vw, 4rem)/.98 var(--display); font-stretch: 78%; letter-spacing: -.012em; text-wrap: balance;
   color: var(--ink); text-shadow: var(--halo); }
 .pg-lede { margin-top: 12px; font-size: 19px; font-weight: 500; color: var(--ink); text-shadow: var(--halo); }
-.pg-sites-lede { margin: 16px auto 8px; font-size: 18px; font-weight: 500; color: var(--ink); text-shadow: var(--halo); text-wrap: balance; }
+/* sits below the hero glow, so it carries its own soft light */
+.pg-sites-lede { width: fit-content; max-width: 100%; margin: 16px auto 8px; border-radius: 12px; font-size: 18px; font-weight: 500; color: var(--ink); text-wrap: balance;
+  background: rgb(255 249 240 / .82); box-shadow: 0 0 12px 8px rgb(255 249 240 / .82); }
 .pg-promise { max-width: 640px; margin: 26px auto 0; padding: 14px 22px; border-radius: 16px; text-align: center; font-size: 15px; font-weight: 500; color: var(--ink-2); background: var(--milk); box-shadow: var(--lift); }
 
 /* Tabs: one glass pill; the dark half sits on the page you're on */
