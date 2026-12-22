@@ -27,6 +27,10 @@ export function attachGlass(engine, { root = document, reducedMotion = false } =
   observeAll();
   // pages re-render (monthly/yearly switch): pick up the new elements
   document.addEventListener('glass:layout', () => { observeAll(); markDirty(400); });
+  // a card lifting on hover or rising in moves without resizing: follow it every frame
+  const follow = (e) => { if (e.target.closest && e.target.closest('[data-glass]')) markDirty(700); };
+  root.addEventListener('transitionrun', follow);
+  root.addEventListener('animationstart', follow);
 
   root.addEventListener('pointerdown', (e) => {
     const el = e.target.closest && e.target.closest('[data-glass]');

@@ -15,11 +15,19 @@ const forced = qs.get('quality');
 const valid = ['static', 'lightweight', 'balanced', 'cinematic'];
 const pick = pickTier(probeDevice(), { forced: valid.includes(forced) ? forced : null });
 
-if (pick.tier === 'static') {
+function showStill(reasons) {
   document.documentElement.classList.add('world-static');
   const hud = document.getElementById('world-hud');
   if (hud) hud.style.display = 'none';
-  window.__world = { mode: 'static', reasons: pick.reasons };
+  window.__world = { mode: 'static', reasons };
+}
+
+if (pick.tier === 'static') {
+  showStill(pick.reasons);
 } else {
-  import('./main.js');
+  // if the 3D code can't download or start, keep the still picture with fully drawn cards
+  import('./main.js').catch((err) => {
+    console.warn('3D world did not load', err);
+    showStill(['3D world failed to load']);
+  });
 }
